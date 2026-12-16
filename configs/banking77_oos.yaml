@@ -1,0 +1,18 @@
+dataset: banking77_oos
+model_name_or_path: bert-base-uncased
+max_length: 128
+epochs: 5
+lr: 2.0e-5
+weight_decay: 0.01
+batch_size: 32
+warmup_ratio: 0.1
+dropout: 0.1
+mc_passes: 20
+oe_lambda: 0.5
+temperature_range: [0.5, 5.0]
+grid_quantiles: 50
+target_answered_acc: 0.97
+target_oos_recall: 0.90
+ece_bins: 15
+seeds: [42, 43, 44, 45, 46]
+bootstrap_resamples: 1000

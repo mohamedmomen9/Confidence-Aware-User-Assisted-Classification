@@ -1,0 +1,51 @@
+from pathlib import Path
+
+import torch
+
+from cauac.config import load_config
+from cauac.utils import load_json, run_dir, save_json, set_seed
+
+ROOT = Path(__file__).resolve().parents[1]
+CLINC = str(ROOT / "configs" / "clinc_plus.yaml")
+
+
+def test_set_seed_reproducible():
+    set_seed(42)
+    a = torch.rand(3)
+    set_seed(42)
+    b = torch.rand(3)
+    assert torch.equal(a, b)
+
+
+def test_load_config_debug_merge():
+    cfg = load_config(CLINC, {"debug": True})
+    assert cfg["epochs"] == 1
+    assert cfg["max_length"] == 64
+    assert cfg["debug"] is True
+    assert cfg["train_subset"] == 300 and cfg["eval_subset"] == 200
+    assert cfg["model_name_or_path"].endswith("tiny-random-bert")
+
+
+def test_load_config_plain_and_overrides():
+    cfg = load_config(CLINC)
+    assert cfg["epochs"] == 5 and cfg["debug"] is False
+    cfg = load_config(CLINC, {"debug": True, "epochs": 2})
+    assert cfg["epochs"] == 2 and cfg["mc_passes"] == 2
+
+
+def test_sst2_has_no_oos_target():
+    cfg = load_config(str(ROOT / "configs" / "sst2.yaml"))
+    assert cfg["target_oos_recall"] is None and cfg["epochs"] == 3
+
+
+def test_run_dir_layout(tmp_path):
+    cfg = load_config(CLINC)
+    p = run_dir(cfg, "cauac", 42, root=tmp_path / "runs")
+    assert p.parts[-4:] == ("runs", "clinc_plus", "cauac", "42")
+    assert str(run_dir(cfg, "cauac", 42)).endswith("runs/clinc_plus/cauac/42")
+
+
+def test_json_roundtrip(tmp_path):
+    p = tmp_path / "a" / "b.json"
+    save_json({"x": [1, 2], "y": None}, p)
+    assert load_json(p) == {"x": [1, 2], "y": None}

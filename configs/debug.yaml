@@ -1,0 +1,5 @@
+train_subset: 300
+eval_subset: 200
+epochs: 1
+mc_passes: 2
+model_name_or_path: hf-internal-testing/tiny-random-bert
