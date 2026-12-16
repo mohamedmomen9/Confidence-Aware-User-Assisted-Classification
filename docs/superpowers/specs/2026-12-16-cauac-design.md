@@ -177,6 +177,11 @@ Stack: PyTorch, Hugging Face `transformers` + `datasets`, NumPy, scikit-learn (A
 - *Answer-or-defer* comparison system: same CAUAC model with clarification disabled; deferral thresholds re-tuned under the same constraints.
 - Mahalanobis in the CAUAC variant uses the CAUAC model's own features; as a baseline it uses the baseline model's.
 
-## 14. Open item
+## 14. Resolved: BANKING77-OOS out-of-scope data (decided by the author, 2026-12-16)
 
-- BANKING77-OOS training-set OOS availability: if the official training split has no OOS examples, the options are (a) train the OOD head/OE without OOS (OOD head disabled, MI-only deferral) or (b) borrow CLINC150 OOS training examples. To be decided with the author when the data is inspected.
+Facts found on download: the official train/valid/test contain no OOS rows (train 5,905 rows, 50 intents; valid 1,506; test 2,000). OOS data is in separate folders: id-oos train 2,062 / valid 530 / test 1,080 (27 held-out banking intents); ood-oos valid 200 / test 1,000 (no train).
+
+Decisions:
+- **OOS training data for BANKING77-OOS = the 250 CLINC150 "plus" OOS training utterances** (label -1). id-oos/train is NOT used, because its intents are the same as id-oos/test (leakage).
+- **Validation OOS = id-oos/valid (530) + ood-oos/valid (200)**, combined as -1 rows for threshold tuning.
+- Test: in-scope test + OOS reported separately for id-oos/test and ood-oos/test.
