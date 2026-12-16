@@ -102,3 +102,14 @@ def test_ood_prob():
         warnings.simplefilter("error")
         nan = S.ood_prob(np.full((3, 4), np.nan))
     assert nan.shape == (3,) and np.isnan(nan).all()
+
+
+def test_mahalanobis_expanded_form_matches_naive():
+    rng = np.random.default_rng(3)
+    K, d = 5, 8
+    x_tr = rng.normal(size=(60, d)) + 3.0
+    y_tr = rng.integers(0, K, 60)
+    st = S.fit_mahalanobis(x_tr, y_tr, K)
+    x = rng.normal(size=(40, d)) * 2.0 + 3.0
+    naive = np.array([min((r - m) @ st["precision"] @ (r - m) for m in st["means"]) for r in x])
+    np.testing.assert_allclose(S.mahalanobis_score(st, x), naive, atol=1e-6)

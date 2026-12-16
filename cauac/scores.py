@@ -6,7 +6,6 @@ from scipy.optimize import minimize_scalar
 from scipy.special import expit, logsumexp
 
 EPS = 1e-12
-_CHUNK_BYTES = 200 * 1024 * 1024
 
 
 def _softmax(z: np.ndarray) -> np.ndarray:
@@ -80,21 +79,27 @@ def fit_mahalanobis(features: np.ndarray, labels: np.ndarray, K: int) -> dict:
 
 
 def mahalanobis_score(stats: dict, features: np.ndarray) -> np.ndarray:
-    """Min over present classes of squared Mahalanobis distance. [N,d] -> [N]."""
+    """Min over present classes of squared Mahalanobis distance. [N,d] -> [N].
+
+    Expanded form d^2 = xPx^T - 2 xP mu^T + mu P mu^T: O(N*d^2 + N*K*d), no [N,K,d]
+    tensor. Inputs are centered on the mean of class means first (distances are
+    translation-invariant) to limit cancellation error.
+    """
     x = np.asarray(features, dtype=np.float64)
     means, prec = stats["means"], stats["precision"]
     valid = ~np.isnan(means).any(axis=1)
     mu = means[valid]
     if len(mu) == 0:
         return np.full(len(x), np.nan)
-    n, d = x.shape
-    step = max(1, int(_CHUNK_BYTES // (8 * len(mu) * d)))
-    out = np.empty(n)
-    for s in range(0, n, step):
-        diff = x[s:s + step, None, :] - mu[None, :, :]
-        dist = np.einsum("nkd,de,nke->nk", diff, prec, diff, optimize=True)
-        out[s:s + step] = dist.min(axis=1)
-    return np.maximum(out, 0.0)
+    prec = (prec + prec.T) / 2.0
+    c = mu.mean(axis=0)
+    x, mu = x - c, mu - c
+    xp = x @ prec                                   # [N,d]
+    xpx = np.einsum("nd,nd->n", xp, x)              # [N]
+    mup = mu @ prec                                 # [K,d]
+    mupmu = np.einsum("kd,kd->k", mup, mu)          # [K]
+    dist = xpx[:, None] - 2.0 * (xp @ mu.T) + mupmu[None, :]
+    return np.maximum(dist.min(axis=1), 0.0)
 
 
 def _nll(pbar: np.ndarray, y: np.ndarray) -> float:
