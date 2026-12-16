@@ -3,7 +3,7 @@ import time
 
 import numpy as np
 
-from cauac.decision import ANSWER, CLARIFY, DEFER, decide, render, search_thresholds
+from cauac.decision import _candidates, ANSWER, CLARIFY, DEFER, decide, render, search_thresholds
 
 
 def _separable(n_ind=300, n_oos=100, seed=0):
@@ -86,7 +86,6 @@ def test_search_speed_full_size():
     t = time.time()
     r = search_thresholds(conf, ds, preds, labels, 0.5, 0.5, n_quantiles=50)
     el = time.time() - t
-    print("elapsed", el)
     assert el < 60
     assert "coverage" in r
 
@@ -96,3 +95,57 @@ def test_render_templates():
     assert render(CLARIFY, top2, "x") == "Did you mean 'rewards balance' or 'card lost'?"
     assert render(DEFER, top2, "x") == "I'm not sure I understand. Could you rephrase?"
     assert render(ANSWER, top2, "rewards_balance") == "rewards balance"
+
+
+def _metrics(conf, ds, preds, labels, thr):
+    d = decide(conf, ds, thr)
+    ans = d == ANSWER
+    ind = labels >= 0
+    cov = (ans & ind).sum() / ind.sum()
+    acc = (ans & ind & (preds == labels)).sum() / ans.sum() if ans.any() else 0.0
+    oos = ~ind
+    rec = ((d == DEFER) & oos).sum() / oos.sum() if oos.any() else None
+    return cov, acc, rec
+
+
+def test_boundary_accuracy_equal_to_target_is_feasible():
+    labels = np.arange(10) % 3
+    preds = labels.copy()
+    preds[0] = (preds[0] + 1) % 3
+    r = search_thresholds(np.full(10, 0.9), {"mi": np.zeros(10)}, preds, labels, 0.9, None)
+    assert r["feasible"] is True
+    assert r["answered_acc"] == 0.9
+    assert r["coverage"] == 1.0
+
+
+def test_search_agrees_with_decide():
+    conf, ds, preds, labels = _separable(seed=3)
+    for tgt in (0.97, 1.01):
+        r = search_thresholds(conf, ds, preds, labels, tgt, 0.90)
+        cov, acc, rec = _metrics(conf, ds, preds, labels, r["thresholds"])
+        assert (r["coverage"], r["answered_acc"], r["oos_recall"]) == (cov, acc, rec)
+
+
+def test_infeasible_minimal_violation_bruteforce():
+    rng = np.random.default_rng(7)
+    n = 40
+    labels = np.where(rng.random(n) < 0.7, rng.integers(0, 3, n), -1)
+    preds = rng.integers(0, 3, n)
+    conf = rng.random(n)
+    ds = {"mi": rng.random(n), "head": rng.random(n)}
+    nq = 6
+    r = search_thresholds(conf, ds, preds, labels, 1.01, 0.99, n_quantiles=nq)
+    assert r["feasible"] is False
+
+    def viol(thr):
+        cov, acc, rec = _metrics(conf, ds, preds, labels, thr)
+        return max(0, 1.01 - acc) + max(0, 0.99 - rec), -cov
+
+    best = min(
+        viol({"mi": a, "head": b, "conf": c})
+        for a in _candidates(ds["mi"], nq)
+        for b in _candidates(ds["head"], nq)
+        for c in np.unique(np.append(_candidates(conf, nq), 0.0))
+    )
+    got = viol(r["thresholds"])
+    assert got[0] == best[0] and got[1] == best[1]

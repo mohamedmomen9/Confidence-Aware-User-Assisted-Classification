@@ -72,7 +72,7 @@ def search_thresholds(conf, defer_scores, preds, labels, target_acc,
         deferred = np.zeros(conf.shape, dtype=bool)
         for m, i in zip(masks, combo):
             deferred |= m[i]
-        M = ge @ (W * (~deferred)[:, None].astype(np.float32))  # [C, 3]
+        M = (ge @ (W * (~deferred)[:, None].astype(np.float32))).astype(np.float64)  # exact counts
         ans_ind, ans_cor, ans_all = M[:, 0], M[:, 1], M[:, 2]
         cov = ans_ind / n_ind if n_ind else np.zeros_like(ans_ind)
         acc = np.where(ans_all > 0, ans_cor / np.maximum(ans_all, 1), 0.0)
