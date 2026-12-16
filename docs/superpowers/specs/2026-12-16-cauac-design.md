@@ -125,7 +125,7 @@ Question text: templates filled with human-readable intent names (underscores �
 **Metrics**
 - In-scope accuracy.
 - Calibration on IND test: ECE (15 equal-width bins), Brier, NLL — per dataset (CLINC150, BANKING77-OOS, SST-2).
-- OOS: AUROC, FPR@95%TPR (OOS = positive). BANKING77-OOS: reported separately for ID-OOS and OOD-OOS.
+- OOS: AUROC, FPR@95%TPR (OOS = positive). For CAUAC variants with several deferral signals, the single OOS score is the max over signals of each signal's percentile under its validation distribution (author decision, 2026-12-16). BANKING77-OOS: reported separately for ID-OOS and OOD-OOS.
 - Clarification: share of queries clarified, top-2 recall among clarified, mean confidence in clarified set.
 - **Simulated user** (end-to-end): per test query —
   - IND answered correctly → success; IND clarified with true intent in top-2 → success (user picks it, costs one extra turn); IND clarified without it, answered wrongly, or deferred → failure.
