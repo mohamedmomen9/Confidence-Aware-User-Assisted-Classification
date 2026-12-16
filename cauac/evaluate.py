@@ -154,24 +154,30 @@ def _metrics(cfg, probs, labels, decisions, oos_score, source, extras):
 
 
 def _system(cfg, run, T, probs_v, sig_v, probs_t, sig_t, *, search=True, search_conf=True,
-            oos_score=None):
-    """One system entry + its test arrays. search=False -> all ANSWER, oos_score required."""
+            oos_score=None, no_defer=False):
+    """One system entry + its test arrays. search=False -> all ANSWER, oos_score required.
+
+    no_defer=True (dataset without OOS data): the search runs with no deferral signal at
+    all (thresholds = {"conf"}), so the system only answers or clarifies.
+    """
     yv, yt = run["val"]["labels"], run["test"]["labels"]
     res = None
     if search:
-        sig_v = _usable(sig_v)
-        if not sig_v:
+        sig_v = {} if no_defer else _usable(sig_v)
+        if not sig_v and not no_defer:
             return {"skipped": "no usable deferral signal (all NaN)"}, None
         sig_t = {k: sig_t[k] for k in sig_v}
         res = search_thresholds(probs_v.max(1), sig_v, probs_v.argmax(1), yv,
                                 cfg["target_answered_acc"], cfg.get("target_oos_recall"),
                                 n_quantiles=cfg.get("grid_quantiles", 50), search_conf=search_conf)
         decisions = decide(probs_t.max(1), sig_t, res["thresholds"])
-        oos_score = percentile_score(sig_v, sig_t)
+        oos_score = percentile_score(sig_v, sig_t) if sig_v else 1.0 - msp(probs_t)
     else:
         decisions = np.full(len(yt), ANSWER, dtype=int)
     entry = _metrics(cfg, probs_t, yt, decisions, oos_score, run["test"]["source"], run["extras"])
-    entry.update(thresholds=res["thresholds"] if res else None, feasible=res,
+    # "search": the full threshold-search result (thresholds, val coverage / answered acc /
+    # OOS recall at the chosen point, and whether the constraints were feasible)
+    entry.update(thresholds=res["thresholds"] if res else None, search=res,
                  temperature=float(T) if T is not None else None)
     arrays = {"probs": probs_t.astype(np.float32), "labels": yt,
               "decisions": decisions.astype(np.int8), "oos_score": oos_score}
@@ -227,29 +233,46 @@ def _fit_TB(cfg, run):
                                t_range=tuple(cfg.get("temperature_range", (0.5, 5.0))))
 
 
-def _rule_system(cfg, run, T, names, maha=None, search_conf=True):
+def _rule_system(cfg, run, T, names, maha=None, search_conf=True, no_defer=False):
+    if no_defer:
+        names, maha = (), None
     pv, sv = _mc_view(run["val"], T, names, maha)
     pt, st = _mc_view(run["test"], T, names, maha)
-    return _system(cfg, run, T, pv, sv, pt, st, search_conf=search_conf)
+    return _system(cfg, run, T, pv, sv, pt, st, search_conf=search_conf, no_defer=no_defer)
 
 
-def _cauac_systems(cfg, run, temps):
+# Systems that only differ from CAUAC in how they defer: meaningless without OOS data.
+DEFER_ONLY = ("cauac_paper_rule", "cauac_head_only", "cauac_mi_only", "cauac_maha",
+              "answer_or_defer")
+NO_OOS = {"skipped": "no OOS data"}
+
+
+def deferral_enabled(cfg, run) -> bool:
+    """Deferral needs OOS rows in val and an OOS-recall target (spec §5: SST-2 never defers)."""
+    return cfg.get("target_oos_recall") is not None and bool((run["val"]["labels"] == -1).any())
+
+
+def _cauac_systems(cfg, run, temps, no_defer=False):
     out = {}
     T_A = temps["T_A"] = _fit_TA(cfg, run)
     T_B = temps["T_B"] = _fit_TB(cfg, run)
     K = run["val"]["mc_logits"].shape[2]
     for name, names in CAUAC_RULES.items():
+        if no_defer and name in DEFER_ONLY:
+            out[name] = (dict(NO_OOS), None)
+            continue
         maha = None
         if "maha" in names:
             maha = _maha_stats(run, K)
             if maha is None:
                 out[name] = ({"skipped": "features_train.npz missing"}, None)
                 continue
-        out[name] = _rule_system(cfg, run, T_A, names, maha)
+        out[name] = _rule_system(cfg, run, T_A, names, maha, no_defer=no_defer)
     main = CAUAC_RULES["cauac"]
-    out["cauac_no_temp"] = _rule_system(cfg, run, 1.0, main)
-    out["cauac_temp_B"] = _rule_system(cfg, run, T_B, main)
-    out["answer_or_defer"] = _rule_system(cfg, run, T_A, main, search_conf=False)
+    out["cauac_no_temp"] = _rule_system(cfg, run, 1.0, main, no_defer=no_defer)
+    out["cauac_temp_B"] = _rule_system(cfg, run, T_B, main, no_defer=no_defer)
+    out["answer_or_defer"] = (dict(NO_OOS), None) if no_defer else \
+        _rule_system(cfg, run, T_A, main, search_conf=False)
     pv, _ = _mc_view(run["val"], T_A)
     pt, _ = _mc_view(run["test"], T_A)
     out["never_ask"] = _system(cfg, run, T_A, pv, {}, pt, {}, search=False,
@@ -268,6 +291,13 @@ def evaluate_run(cfg, dataset, seed, root="runs") -> dict:
     missing = lambda v: ({"skipped": f"run '{v}' or its val/test cache missing"}, None)  # noqa: E731
 
     base = load_run(cfg, "baseline", seed, root)
+    cauac = load_run(cfg, "cauac", seed, root)
+    no_oe = load_run(cfg, "cauac_no_oe", seed, root)
+    fast = load_run(cfg, "cauac", seed, root, fast=True)
+    ref = next((r for r in (cauac, base, no_oe, fast) if r is not None), None)
+    has_oos = bool(ref is not None and (ref["val"]["labels"] == -1).any())
+    no_defer = ref is not None and not deferral_enabled(cfg, ref)
+
     if base is None:
         systems.update({s: missing("baseline") for s in ("bert_baseline", "mc_bert")})
         ood = {"skipped": "run 'baseline' or its val/test cache missing"}
@@ -275,32 +305,32 @@ def evaluate_run(cfg, dataset, seed, root="runs") -> dict:
         systems.update(_baseline_systems(cfg, base))
         ood = _ood_baselines(cfg, base)
 
-    cauac = load_run(cfg, "cauac", seed, root)
     if cauac is None:
         for s in [*CAUAC_RULES, "cauac_no_temp", "cauac_temp_B", "answer_or_defer", "never_ask"]:
-            systems[s] = missing("cauac")
+            systems[s] = (dict(NO_OOS), None) if no_defer and s in DEFER_ONLY else missing("cauac")
     else:
-        systems.update(_cauac_systems(cfg, cauac, temps))
+        systems.update(_cauac_systems(cfg, cauac, temps, no_defer))
 
-    no_oe = load_run(cfg, "cauac_no_oe", seed, root)
     if no_oe is None:
         systems["cauac_no_oe"] = missing("cauac_no_oe")
     else:
         temps["T_A_no_oe"] = _fit_TA(cfg, no_oe)
-        systems["cauac_no_oe"] = _rule_system(cfg, no_oe, temps["T_A_no_oe"], CAUAC_RULES["cauac"])
+        systems["cauac_no_oe"] = _rule_system(cfg, no_oe, temps["T_A_no_oe"], CAUAC_RULES["cauac"],
+                                              no_defer=no_defer)
 
-    fast = load_run(cfg, "cauac", seed, root, fast=True)
     if fast is None:
         systems["cauac_fast_mc"] = ({"skipped": "fast MC caches missing"}, None)
     else:
         temps["T_A_fast"] = _fit_TA(cfg, fast)
-        systems["cauac_fast_mc"] = _rule_system(cfg, fast, temps["T_A_fast"], CAUAC_RULES["cauac"])
+        systems["cauac_fast_mc"] = _rule_system(cfg, fast, temps["T_A_fast"], CAUAC_RULES["cauac"],
+                                                no_defer=no_defer)
 
     results = {name: systems[name][0] for name in SYSTEMS}
     results["ood_baselines"] = ood
     results["temperature"] = temps
     results["meta"] = {"dataset": dataset, "seed": seed,
-                       "extras": (cauac or base or {}).get("extras", [])}
+                       "extras": (cauac or base or {}).get("extras", []),
+                       "has_oos": has_oos, "deferral": not no_defer}
 
     out_dir = Path(root) / dataset / "results"
     save_json(results, out_dir / f"{seed}.json")

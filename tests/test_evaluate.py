@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from cauac import evaluate as E
-from cauac.decision import ANSWER
+from cauac.decision import ANSWER, DEFER
 from cauac.metrics import auroc
 from cauac.scores import mc_probs, mutual_information
 from cauac.utils import run_dir
@@ -78,7 +78,7 @@ def test_evaluate_run_all_systems_present(tmp_path):
     res = E.evaluate_run(cfg, cfg["dataset"], SEED, root=tmp_path)
     fields = ["accuracy", "ece", "brier", "nll", "auroc", "fpr95", "clarification",
               "simulated_user", "aurc", "coverage", "answered_acc", "oos_recall",
-              "thresholds", "feasible", "temperature"]
+              "thresholds", "search", "temperature"]
     for s in SYSTEMS:
         assert s in res and "skipped" not in res[s], s
         for f in fields:
@@ -87,11 +87,13 @@ def test_evaluate_run_all_systems_present(tmp_path):
     assert res["cauac"]["auroc"] > 0.8
     assert set(res["cauac"]["thresholds"]) == {"mi", "head", "conf"}
     assert set(res["cauac_maha"]["thresholds"]) == {"mi", "head", "maha", "conf"}
+    assert "feasible" not in res["cauac"] and isinstance(res["cauac"]["search"]["feasible"], bool)
+    assert res["meta"]["has_oos"] is True
     assert res["answer_or_defer"]["thresholds"]["conf"] == 0.0
     assert res["answer_or_defer"]["clarification"]["clarified_rate"] == 0.0
     for s in ["bert_baseline", "mc_bert", "never_ask"]:
         assert res[s]["coverage"] == 1.0 and res[s]["thresholds"] is None
-        assert res[s]["feasible"] is None
+        assert res[s]["search"] is None
     assert res["cauac_no_temp"]["temperature"] == 1.0
     assert res["cauac"]["temperature"] == res["temperature"]["T_A"]
     assert res["cauac_temp_B"]["temperature"] == res["temperature"]["T_B"]
@@ -124,28 +126,56 @@ def test_no_test_leakage(tmp_path):
     assert a["temperature"] == b["temperature"]
     for s in SYSTEMS:
         assert a[s]["thresholds"] == b[s]["thresholds"], s
-        assert a[s]["feasible"] == b[s]["feasible"], s
+        assert a[s]["search"] == b[s]["search"], s
         assert a[s]["temperature"] == b[s]["temperature"], s
     assert a["cauac"]["accuracy"] != b["cauac"]["accuracy"]  # the perturbation did take effect
+
+
+NO_DEFER_SKIPPED = ["answer_or_defer", "cauac_head_only", "cauac_mi_only", "cauac_paper_rule",
+                    "cauac_maha"]
 
 
 def test_sst2_like_no_oos(tmp_path):
     cfg = make_cfg("fake_sst2", oos=False)
     make_all(tmp_path, cfg, oos=False, head=False)
     res = E.evaluate_run(cfg, cfg["dataset"], SEED, root=tmp_path)
-    assert res["cauac_head_only"] == {"skipped": res["cauac_head_only"]["skipped"]}
+    for s in NO_DEFER_SKIPPED:
+        assert res[s] == {"skipped": "no OOS data"}, s
+    arr = np.load(tmp_path / cfg["dataset"] / "results" / f"{SEED}_arrays.npz")
     for s in SYSTEMS:
-        if s == "cauac_head_only":
+        if s in NO_DEFER_SKIPPED:
+            assert f"{s}__decisions" not in arr.files
             continue
         r = res[s]
         assert "skipped" not in r, s
         assert r["auroc"] is None and r["fpr95"] is None and r["oos_recall"] is None
         assert r["accuracy"] is not None
-    assert set(res["cauac"]["thresholds"]) == {"mi", "conf"}
-    assert res["cauac"]["feasible"]["oos_recall"] is None
+        assert (arr[f"{s}__decisions"] != DEFER).all(), s
+    for s in ["cauac", "cauac_no_temp", "cauac_temp_B", "cauac_fast_mc", "cauac_no_oe"]:
+        assert set(res[s]["thresholds"]) == {"conf"}, s
+        assert res[s]["search"]["oos_recall"] is None
+    assert res["meta"]["has_oos"] is False
     for m in res["ood_baselines"].values():
         assert m["auroc"] is None and m["fpr95"] is None
     json.dumps(res)  # serializable as-is (no NaN-only surprises)
+
+
+def test_no_oos_target_none_disables_deferral(tmp_path):
+    """Val has OOS rows but target_oos_recall is None -> same no-deferral mode."""
+    cfg = make_cfg("fake_clinc_notarget")
+    cfg["target_oos_recall"] = None
+    make_all(tmp_path, cfg)
+    res = E.evaluate_run(cfg, cfg["dataset"], SEED, root=tmp_path)
+    assert set(res["cauac"]["thresholds"]) == {"conf"}
+    assert res["answer_or_defer"] == {"skipped": "no OOS data"}
+
+
+def test_sst2_missing_no_oe_skipped(tmp_path):
+    cfg = make_cfg("fake_sst2b", oos=False)
+    make_run(tmp_path, cfg, "baseline", oos=False, head=False)
+    make_run(tmp_path, cfg, "cauac", oos=False, head=False, fast=True)
+    res = E.evaluate_run(cfg, cfg["dataset"], SEED, root=tmp_path)
+    assert "skipped" in res["cauac_no_oe"] and "skipped" not in res["cauac"]
 
 
 def test_banking_like_per_extra(tmp_path):

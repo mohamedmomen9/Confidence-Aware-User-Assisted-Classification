@@ -37,6 +37,16 @@ class DatasetBundle:
     has_oos: bool = True
 
 
+# Datasets with OOS examples (train/val/test). Unknown names are assumed to have OOS data.
+DATASET_HAS_OOS = {"clinc_plus": True, "banking77_oos": True, "sst2": False}
+
+
+def config_has_oos(cfg: dict) -> bool:
+    """True if this config's runs use OOS data: the dataset has OOS examples and an OOS-recall
+    target is set (same rule as evaluation's deferral switch). Cheap: no data is loaded."""
+    return DATASET_HAS_OOS.get(cfg["dataset"], True) and cfg.get("target_oos_recall") is not None
+
+
 def _take(split: Split, idx) -> Split:
     idx = np.asarray(idx, dtype=np.int64)
     return Split([split.texts[i] for i in idx], split.labels[idx].astype(np.int64))

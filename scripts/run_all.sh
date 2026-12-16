@@ -41,7 +41,9 @@ SEEDS=$(cfg_get "' '.join(str(s) for s in (cfg['seeds'][:2] if sys.argv[2] else 
 RUNS_ROOT=$(cfg_get "cfg['runs_root']")
 DATASET=$(cfg_get "cfg['dataset']")
 EPOCHS=$(cfg_get "cfg['epochs']")
-VARIANTS="baseline cauac cauac_no_oe"
+HAS_OOS=$(cfg_get "__import__('cauac.data', fromlist=['x']).config_has_oos(cfg)")
+if [[ "$HAS_OOS" == "True" ]]; then VARIANTS="baseline cauac cauac_no_oe"
+else VARIANTS="baseline cauac"; fi  # no OOS data: cauac_no_oe would be identical to cauac
 KEEP_CKPT="cauac/42"  # the only best.pt kept after prediction (latency)
 
 step() { echo; echo "== $* =="; }

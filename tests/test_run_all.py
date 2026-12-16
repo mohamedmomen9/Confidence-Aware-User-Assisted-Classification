@@ -33,11 +33,11 @@ exit 0
 
 
 @pytest.fixture
-def env(tmp_path):
+def env(tmp_path, request):
     cfg_dir = tmp_path / "cfg"
     cfg_dir.mkdir()
     (cfg_dir / "debug.yaml").write_text("epochs: 1\n")
-    target = "0.9"
+    target = getattr(request, "param", "0.9")
     (cfg_dir / f"{DS}.yaml").write_text(
         f"dataset: {DS}\nepochs: 1\nseeds: [42, 43, 44]\ntarget_oos_recall: {target}\n")
     log = tmp_path / "calls.log"
@@ -100,3 +100,12 @@ def test_unfinished_run_without_marker_is_retrained(env):
     r = _run(env, str(env["cfg"]), "--debug")
     assert r.returncode == 0, r.stdout + r.stderr
     assert any("--variant baseline --seed 42" in c for c in _calls(env, "scripts/train.py"))
+
+
+@pytest.mark.parametrize("env", ["null"], indirect=True)
+def test_no_oos_dataset_skips_no_oe(env):
+    r = _run(env, str(env["cfg"]), "--debug")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not any("cauac_no_oe" in c for c in _calls(env, "scripts/"))
+    assert not (env["runs"] / "cauac_no_oe").exists()
+    assert (env["runs"] / "cauac" / "43" / "predicted.done").exists()
