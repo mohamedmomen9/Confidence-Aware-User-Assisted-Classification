@@ -9,10 +9,11 @@ warmup_ratio: 0.1
 dropout: 0.1
 mc_passes: 20
 oe_lambda: 0.5
-temperature_range: [0.5, 5.0]
+temperature_range: [0.05, 5.0]
 grid_quantiles: 50
 target_answered_acc: 0.97
 target_oos_recall: null
 ece_bins: 15
 seeds: [42, 43, 44, 45, 46]
 bootstrap_resamples: 1000
+pos_weight_cap: sqrt

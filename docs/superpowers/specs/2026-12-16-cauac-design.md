@@ -64,7 +64,7 @@ Notes:
 - Intent head: Linear(d → K).
 - OOD head: Linear(d → 1), sigmoid.
 - Loss (CAUAC): `L = CE(intent | IND) + BCE_w(OOD head | IND+OOS) + λ · OE(intent | OOS)`, where
-  - `BCE_w` uses `pos_weight = n_IND / n_OOS` (≈ 60 on CLINC plus), OOS = positive class;
+  - `BCE_w` uses `pos_weight = sqrt(n_IND / n_OOS)` (≈ 7.8 on CLINC plus; config `pos_weight_cap: sqrt`. The raw ratio ≈ 60 let the OOS loss dominate and cost ~12 points of intent accuracy in the small-model check, 2026-12-16), OOS = positive class;
   - `OE = CE(intent softmax, uniform)` averaged over OOS examples in the batch, λ = 0.5.
 - Baseline BERT: same encoder + intent head only, CE on IND only.
 
@@ -88,7 +88,7 @@ From T_MC = 20 stochastic passes (only `nn.Dropout` modules set to train mode; e
 - Expected entropy (aleatoric): `E_t[H(p_t)]`.
 - Mutual information (epistemic): `MI = H − E_t[H(p_t)]`.
 - OOD-head probability: mean over passes of sigmoid(OOD logit).
-- Temperature (option A): T found by 1-D search minimizing NLL of `p̄` on IND validation, using cached per-pass logits. Option B: T fit on one deterministic pass (standard Guo et al.), then applied per pass — sensitivity check only.
+- Temperature (option A): T found by 1-D search over [0.05, 5.0] (widened from [0.5, 5.0] after the small-model check hit the lower bound) minimizing NLL of `p̄` on IND validation, using cached per-pass logits. Option B: T fit on one deterministic pass (standard Guo et al.), then applied per pass — sensitivity check only.
 - Mahalanobis: class means + shared covariance of h on IND training data (from the deterministic pass); score = min over classes of Mahalanobis distance.
 
 All per-pass logits, OOD logits and h for val/test are **cached to disk** per run, so calibration, thresholds, baselines and metrics never require re-running the model.
