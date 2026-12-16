@@ -1,0 +1,11 @@
+.venv/
+runs/
+data/raw/
+__pycache__/
+*.pt
+~$*
+*.docx
+.superpowers/
+.pytest_cache/
+reports/
+*.egg-info/
