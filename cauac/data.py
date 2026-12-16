@@ -1,11 +1,15 @@
 """Dataset loaders. Label convention: OOS = -1, IND = 0..K-1."""
 from __future__ import annotations
 
+import logging
+import re
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 RAW_DIR = Path("data/raw/banking77_oos")
 _BANKING_URL = (
@@ -116,8 +120,19 @@ def _read_banking(root: Path, d: str, label_to_id: dict[str, int] | None) -> Spl
     if label_to_id is None:  # all OOS
         labels = np.full(len(texts), -1, dtype=np.int64)
     else:
-        labels = np.array([label_to_id.get(l, -1) for l in raw], dtype=np.int64)
+        labels = np.array([label_to_id[l] for l in raw], dtype=np.int64)  # strict: unknown label raises
     return Split(texts, labels)
+
+
+def normalize_text(t: str) -> str:
+    return re.sub(r"\s+", " ", t.lower().strip())
+
+
+def drop_overlap(split: Split, reference_texts) -> tuple[Split, int]:
+    """Drop rows whose normalized text appears in reference_texts. Returns (split, n_dropped)."""
+    ref = {normalize_text(t) for t in reference_texts}
+    keep = [i for i, t in enumerate(split.texts) if normalize_text(t) not in ref]
+    return _take(split, keep), len(split.texts) - len(keep)
 
 
 def _concat(*splits: Split) -> Split:
@@ -135,6 +150,8 @@ def _load_banking():
     val = _concat(_read_banking(root, "valid", ids),
                   _read_banking(root, "id-oos/valid", None),
                   _read_banking(root, "ood-oos/valid", None))
+    val, n_dropped = drop_overlap(val, train.texts)
+    logger.info("BANKING77-OOS: dropped %d val rows overlapping train texts", n_dropped)
     test = _read_banking(root, "test", ids)
     extra = {"id_oos": _read_banking(root, "id-oos/test", None),
              "ood_oos": _read_banking(root, "ood-oos/test", None)}
