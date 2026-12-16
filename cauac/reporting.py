@@ -153,16 +153,24 @@ TEMPS = [("T_A", "T_A"), ("T_B", "T_B"), ("T_A (no-OE run)", "T_A_no_oe"),
 DAGGER = "†"
 
 
-def build_tables(cfg, runs_root, reports_root, latency_path=None) -> list[Path]:
+def latency_filename(dataset: str, device) -> str:
+    """<dataset>_latency_<cuda|cpu|mps>.json (device: torch.device or its type string)."""
+    return f"{dataset}_latency_{getattr(device, 'type', device)}.json"
+
+
+def load_latencies(dataset, reports_root) -> list[dict]:
+    """Every <reports_root>/<dataset>_latency_<device>.json, sorted by file name."""
+    return [load_json(p) for p in sorted(Path(reports_root).glob(f"{dataset}_latency_*.json"))]
+
+
+def build_tables(cfg, runs_root, reports_root) -> list[Path]:
     """Write <reports_root>/tables/<dataset>_<table>.{md,csv}; returns the base paths written."""
     results = load_results(cfg, runs_root)
     if not results:
         raise FileNotFoundError(f"no results/<seed>.json under {runs_root}/{cfg['dataset']}")
     ds = cfg["dataset"]
-    if latency_path is None:
-        latency_path = Path(reports_root) / f"{ds}_latency.json"
-    latency = load_json(latency_path) if Path(latency_path).exists() else None
-    src = _Src(results, load_ensemble(cfg, runs_root), latency)
+    latencies = load_latencies(ds, reports_root)
+    src = _Src(results, load_ensemble(cfg, runs_root), None)
     out_dir = Path(reports_root) / "tables"
     written = []
     seeds_note = (f"Mean ± std over {len(results)} seeds ({', '.join(map(str, results))}); "
@@ -258,12 +266,16 @@ def build_tables(cfg, runs_root, reports_root, latency_path=None) -> list[Path]:
                        + ", ".join(at_bound) + ".")
     emit("thresholds", ["System", *[h for h, _ in TAUS], "T", "Feasible (seeds)"], t_rows, t_notes)
 
-    if latency:
-        lat = lambda spec: ("latency", (spec,), False)  # noqa: E731
-        emit("latency", ["Mode", "ms / query (batch 1)"],
-             [["Deterministic", lat("deterministic_ms")],
-              [f"Full MC ({latency.get('mc_passes', '?')} passes)", lat("full_mc_ms")],
-              ["Fast MC (head-only dropout)", lat("fast_mc_ms")]])
+    if latencies:
+        passes = sorted({str(x.get("mc_passes", "?")) for x in latencies})
+        header = ["Device", "Deterministic (ms)", f"Full MC, {'/'.join(passes)} passes (ms)",
+                  "Fast MC, head-only dropout (ms)"]
+        body = [[str(x.get("device", x.get("device_type", "?")))]
+                + [fmt_cell([x.get(k)], False) for k in ("deterministic_ms", "full_mc_ms", "fast_mc_ms")]
+                for x in latencies]
+        written.append(_write_table(out_dir, ds, "latency", header, body,
+                                    ["Median ms / query at batch size 1, one row per device "
+                                     "(cauac seed 42 checkpoint)."]))
     return written
 
 
@@ -561,7 +573,7 @@ def measure_latency(model, tok, texts, cfg, n_queries=200, warmup=20, device=Non
             out[key] = float(np.median(times))
     model.eval()
     out.update(n_queries=n_queries, warmup=warmup, mc_passes=T, batch_size=1,
-               device=_device_name(device))
+               device=_device_name(device), device_type=device.type)
     return out
 
 

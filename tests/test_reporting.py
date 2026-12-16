@@ -57,7 +57,11 @@ def test_all_tables_written_with_extras(tmp_path):
     cfg = _results(tmp_path, extras=("id_oos", "ood_oos"))
     E.evaluate_ensemble({**cfg, "seeds": [SEED, 43]}, cfg["dataset"], root=tmp_path)
     R.save_json({"deterministic_ms": 1.5, "full_mc_ms": 30.0, "fast_mc_ms": 2.5, "mc_passes": 20,
-                 "device": "cpu"}, tmp_path / "reports" / "fake_clinc_latency.json")
+                 "device": "cpu (i386)", "device_type": "cpu"},
+                tmp_path / "reports" / "fake_clinc_latency_cpu.json")
+    R.save_json({"deterministic_ms": 0.25, "full_mc_ms": 4.0, "fast_mc_ms": 0.5, "mc_passes": 20,
+                 "device": "cuda: Tesla T4", "device_type": "cuda"},
+                tmp_path / "reports" / "fake_clinc_latency_cuda.json")
     R.build_tables(cfg, tmp_path, tmp_path / "reports")
     t = tmp_path / "reports" / "tables"
     for name in ["accuracy", "calibration", "ood", "clarification", "simulated_user",
@@ -72,7 +76,11 @@ def test_all_tables_written_with_extras(tmp_path):
     calib = list(csv.reader(open(t / "fake_clinc_calibration.csv")))
     assert [r[0] for r in calib[1:]][-1] == "Ensemble" and "±" in calib[1][1]
     assert "±" in (t / "fake_clinc_accuracy.md").read_text()
-    assert "1.500" in (t / "fake_clinc_latency.md").read_text()
+    lat = list(csv.reader(open(t / "fake_clinc_latency.csv")))
+    assert lat[0][0] == "Device" and len(lat) == 3  # one row per device
+    by = {r[0]: r for r in lat[1:]}
+    assert by["cpu (i386)"][1] == "1.500" and by["cuda: Tesla T4"][1] == "0.250"
+    assert by["cuda: Tesla T4"][2] == "4.000" and "20" in lat[0][2]
 
 
 def test_sst2_like_skips_ood_table(tmp_path):
@@ -236,3 +244,10 @@ def test_measure_latency_tiny():
         assert out[k] > 0
     assert out["full_mc_ms"] > out["deterministic_ms"]
     assert out["device"] and out["n_queries"] == 5 and out["mc_passes"] == 3
+    assert out["device_type"] == "cpu"  # test env has no GPU
+
+
+def test_latency_filename_has_device_tag():
+    assert R.latency_filename("clinc_plus", "cuda") == "clinc_plus_latency_cuda.json"
+    assert R.latency_filename("sst2", torch.device("cpu")) == "sst2_latency_cpu.json"
+    assert R.latency_filename("x", torch.device("mps")) == "x_latency_mps.json"
