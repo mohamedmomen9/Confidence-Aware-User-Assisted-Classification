@@ -1,0 +1,98 @@
+import json
+import time
+
+import numpy as np
+
+from cauac.decision import ANSWER, CLARIFY, DEFER, decide, render, search_thresholds
+
+
+def _separable(n_ind=300, n_oos=100, seed=0):
+    rng = np.random.default_rng(seed)
+    labels = np.concatenate([rng.integers(0, 5, n_ind), -np.ones(n_oos, int)])
+    preds = labels.copy()
+    preds[labels < 0] = 0
+    conf = np.concatenate([rng.uniform(0.8, 1.0, n_ind), rng.uniform(0.3, 0.6, n_oos)])
+    mi = np.concatenate([rng.uniform(0, 0.1, n_ind), rng.uniform(0.5, 1.0, n_oos)])
+    head = np.concatenate([rng.uniform(0, 0.2, n_ind), rng.uniform(0.8, 1.0, n_oos)])
+    return conf, {"mi": mi, "head": head}, preds, labels
+
+
+def test_decide_order():
+    conf = np.array([0.2, 0.2, 0.9])
+    ds = {"mi": np.array([0.9, 0.0, 0.0]), "head": np.array([0.0, 0.0, 0.0])}
+    thr = {"mi": 0.5, "head": 0.5, "conf": 0.5}
+    out = decide(conf, ds, thr)
+    assert list(out) == [DEFER, CLARIFY, ANSWER]
+
+
+def test_decide_ignores_nan_and_missing_key_raises():
+    conf = np.array([0.9])
+    ds = {"mi": np.array([0.0]), "head": np.full(1, np.nan)}
+    assert decide(conf, ds, {"mi": 0.5, "conf": 0.5})[0] == ANSWER
+    try:
+        decide(conf, ds, {"conf": 0.5})
+        assert False
+    except KeyError:
+        pass
+
+
+def test_search_meets_constraints():
+    conf, ds, preds, labels = _separable()
+    r = search_thresholds(conf, ds, preds, labels, 0.97, 0.90)
+    assert r["feasible"] is True
+    assert r["answered_acc"] >= 0.97 and r["oos_recall"] >= 0.90
+    assert r["coverage"] > 0.9
+    assert set(r["thresholds"]) == {"mi", "head", "conf"}
+    json.dumps(r)
+
+
+def test_search_infeasible_returns_flag():
+    conf, ds, preds, labels = _separable()
+    r = search_thresholds(conf, ds, preds, labels, 1.01, 0.90)
+    assert r["feasible"] is False
+    assert set(r["thresholds"]) == {"mi", "head", "conf"}
+
+
+def test_search_no_oos():
+    conf, ds, preds, labels = _separable()
+    keep = labels >= 0
+    r = search_thresholds(conf[keep], {k: v[keep] for k, v in ds.items()},
+                          preds[keep], labels[keep], 0.97, 0.90)
+    assert r["oos_recall"] is None
+    assert r["feasible"] is True
+
+
+def test_search_nan_signal_dropped_and_no_conf():
+    conf, ds, preds, labels = _separable()
+    ds["head"] = np.full_like(conf, np.nan)
+    r = search_thresholds(conf, ds, preds, labels, 0.97, 0.90, search_conf=False)
+    assert set(r["thresholds"]) == {"mi", "conf"}
+    assert r["thresholds"]["conf"] == 0.0
+
+
+def test_search_target_none_skips_oos():
+    conf, ds, preds, labels = _separable()
+    r = search_thresholds(conf, ds, preds, labels, 0.5, None)
+    assert r["oos_recall"] is None
+
+
+def test_search_speed_full_size():
+    rng = np.random.default_rng(1)
+    n = 5500
+    labels = np.where(rng.random(n) < 0.8, rng.integers(0, 150, n), -1)
+    preds = np.where(rng.random(n) < 0.9, labels, 3)
+    conf = rng.random(n)
+    ds = {"mi": rng.random(n), "head": rng.random(n)}
+    t = time.time()
+    r = search_thresholds(conf, ds, preds, labels, 0.5, 0.5, n_quantiles=50)
+    el = time.time() - t
+    print("elapsed", el)
+    assert el < 60
+    assert "coverage" in r
+
+
+def test_render_templates():
+    top2 = ("rewards_balance", "card_lost")
+    assert render(CLARIFY, top2, "x") == "Did you mean 'rewards balance' or 'card lost'?"
+    assert render(DEFER, top2, "x") == "I'm not sure I understand. Could you rephrase?"
+    assert render(ANSWER, top2, "rewards_balance") == "rewards balance"
