@@ -17,7 +17,7 @@ from cauac.utils import get_device, run_dir, save_json, set_seed
 VARIANTS = ("baseline", "cauac", "cauac_no_oe")
 
 
-def _encode(tok, split: Split, max_length: int):
+def encode(tok, split: Split, max_length: int):
     enc = tok(split.texts, padding="max_length", truncation=True,
               max_length=max_length, return_tensors="pt")
     return enc["input_ids"], enc["attention_mask"], torch.as_tensor(split.labels, dtype=torch.long)
@@ -74,8 +74,8 @@ def train_model(cfg: dict, bundle: DatasetBundle, variant: str, seed: int, resum
 
     tok = AutoTokenizer.from_pretrained(cfg["model_name_or_path"])
     max_len = cfg["max_length"]
-    tr = _encode(tok, train, max_len)
-    va = _encode(tok, bundle.val, max_len)
+    tr = encode(tok, train, max_len)
+    va = encode(tok, bundle.val, max_len)
 
     num_intents = len(bundle.intent_names)
     model = IntentModel(cfg["model_name_or_path"], num_intents, cfg["dropout"], with_ood).to(device)
