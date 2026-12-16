@@ -39,7 +39,7 @@ message (status 2).
 
 ## Full run on Colab (GPU)
 
-Open `notebooks/colab.ipynb` in Colab, select a GPU runtime, set `REPO_URL`, and run the cells top to bottom.
+Open `notebooks/colab.ipynb` in Colab, select a GPU runtime, and run the cells top to bottom.
 It mounts Drive, installs `requirements-colab.txt` (Colab's own torch is kept; restart the runtime if numpy
 was downgraded), symlinks `runs/` and `reports/` to `MyDrive/cauac/`, and runs
 `bash scripts/run_all.sh configs/<dataset>.yaml` once per dataset (seeds 42-46).
