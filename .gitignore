@@ -11,5 +11,5 @@ reports/
 *.egg-info/
 runs_debug/
 reports_debug/
-runs_small/
-reports_small/
+runs_small*/
+reports_small*/

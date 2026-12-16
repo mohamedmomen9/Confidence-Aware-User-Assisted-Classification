@@ -69,6 +69,21 @@ def half_state_dict(sd: dict) -> dict:
             for k, v in sd.items()}
 
 
+def compute_pos_weight(n_ind: int, n_oos: int, cap=None) -> float:
+    """BCE weight for the OOS (positive) class: n_ind / n_oos, optionally capped.
+
+    cap=None keeps the raw ratio; cap="sqrt" uses sqrt(ratio); a number is an upper bound.
+    """
+    if n_oos == 0:
+        return 1.0
+    ratio = n_ind / n_oos
+    if cap is None:
+        return ratio
+    if cap == "sqrt":
+        return ratio ** 0.5
+    return min(ratio, float(cap))
+
+
 def train_model(cfg: dict, bundle: DatasetBundle, variant: str, seed: int, resume: bool,
                 max_epochs_this_call: int | None = None, root: str = "runs") -> Path:
     if variant not in VARIANTS:
@@ -87,7 +102,7 @@ def train_model(cfg: dict, bundle: DatasetBundle, variant: str, seed: int, resum
     with_ood = variant != "baseline" and bundle.has_oos
     oe_lambda = float(cfg.get("oe_lambda", 0.5)) if variant == "cauac" and bundle.has_oos else 0.0
     n_ind = int((train.labels != -1).sum())
-    pos_weight = n_ind / n_oos if n_oos > 0 else 1.0
+    pos_weight = compute_pos_weight(n_ind, n_oos, cfg.get("pos_weight_cap"))
 
     tok = AutoTokenizer.from_pretrained(cfg["model_name_or_path"])
     max_len = cfg["max_length"]

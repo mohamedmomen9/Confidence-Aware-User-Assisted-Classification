@@ -99,3 +99,13 @@ def test_failed_checkpoint_write_leaves_no_partial_file(bundle, tmp_path, monkey
     d = tmp_path / "synthetic" / "cauac" / "0"
     assert not (d / "best.pt").exists() and not (d / "last.pt").exists()
     assert not list(d.glob("*.tmp"))
+
+
+def test_compute_pos_weight_uncapped_and_capped():
+    from cauac.train import compute_pos_weight
+    assert compute_pos_weight(15000, 250) == pytest.approx(60.0)
+    assert compute_pos_weight(15000, 250, cap=None) == pytest.approx(60.0)
+    assert compute_pos_weight(15000, 250, cap="sqrt") == pytest.approx(60.0 ** 0.5)
+    assert compute_pos_weight(15000, 250, cap=8.0) == pytest.approx(8.0)
+    assert compute_pos_weight(100, 50, cap=8.0) == pytest.approx(2.0)  # cap only lowers
+    assert compute_pos_weight(100, 0, cap="sqrt") == 1.0
