@@ -21,13 +21,12 @@ def main():
     g.add_argument("--seed", type=int)
     g.add_argument("--ensemble", action="store_true")
     p.add_argument("--debug", action="store_true")
-    p.add_argument("--root", default="runs")
     a = p.parse_args()
     cfg = load_config(a.config, {"debug": True} if a.debug else None)
     if a.ensemble:
-        print(evaluate_ensemble(cfg, cfg["dataset"], root=a.root))
+        print(evaluate_ensemble(cfg, cfg["dataset"], root=cfg["runs_root"]))
         return
-    res = evaluate_run(cfg, cfg["dataset"], a.seed, root=a.root)
+    res = evaluate_run(cfg, cfg["dataset"], a.seed, root=cfg["runs_root"])
     for name in SYSTEMS:
         r = res[name]
         if "skipped" in r:

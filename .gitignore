@@ -9,3 +9,5 @@ __pycache__/
 .pytest_cache/
 reports/
 *.egg-info/
+runs_debug/
+reports_debug/

@@ -23,7 +23,7 @@ def main():
     a = p.parse_args()
     cfg = load_config(a.config, {"debug": True} if a.debug else None)
     bundle = load_dataset_bundle(cfg)
-    print(train_model(cfg, bundle, a.variant, a.seed, a.resume))
+    print(train_model(cfg, bundle, a.variant, a.seed, a.resume, root=cfg["runs_root"]))
 
 
 if __name__ == "__main__":

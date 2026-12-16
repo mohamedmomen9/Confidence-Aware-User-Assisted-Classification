@@ -49,3 +49,10 @@ def test_json_roundtrip(tmp_path):
     p = tmp_path / "a" / "b.json"
     save_json({"x": [1, 2], "y": None}, p)
     assert load_json(p) == {"x": [1, 2], "y": None}
+
+
+def test_debug_config_isolated_roots():
+    dbg = load_config(CLINC, {"debug": True})
+    assert dbg["runs_root"] == "runs_debug" and dbg["reports_root"] == "reports_debug"
+    real = load_config(CLINC)
+    assert real["runs_root"] == "runs" and real["reports_root"] == "reports"
