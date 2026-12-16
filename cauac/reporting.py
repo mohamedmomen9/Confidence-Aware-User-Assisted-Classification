@@ -358,12 +358,15 @@ def build_bootstrap(cfg, runs_root, reports_root, seed=42) -> Path:
             notes.append("ECE comparator: BERT baseline or MC-BERT, whichever has the lower "
                          f"ECE, chosen on the validation set ({best}: {eces[best]:.4f}).")
         su_in = lambda s: (g(s, "decisions"), g(s, "probs"), g(s, "labels"))  # noqa: E731
-        for other in ("never_ask", "answer_or_defer"):
-            if has(other):
-                compare("Simulated-user success", "cauac", other, _succ, su_in("cauac"),
-                        su_in(other), True)
-        notes.append("Simulated-user comparators: never_ask (always answer) and answer_or_defer "
-                     "(no clarification), fixed by the spec.")
+        desc = {"never_ask": "never_ask (always answer)",
+                "answer_or_defer": "answer_or_defer (no clarification)"}
+        present = [o for o in desc if has(o)]
+        for other in present:
+            compare("Simulated-user success", "cauac", other, _succ, su_in("cauac"),
+                    su_in(other), True)
+        if present:
+            notes.append("Simulated-user comparators (fixed by the spec): "
+                         + ", ".join(desc[o] for o in present) + ".")
 
     md = [f"Paired bootstrap, {n} resamples, seed {seed} test set. diff = CAUAC minus comparator; "
           "significant if the 95% CI excludes 0.", "",

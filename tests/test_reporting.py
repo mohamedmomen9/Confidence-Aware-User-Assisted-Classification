@@ -192,6 +192,13 @@ def test_thresholds_table_and_flags(tmp_path):
     assert "over 2 seeds (42, 43)" in (t / "fake_accuracy.md").read_text()
 
 
+def test_bootstrap_no_oos_lists_only_present_comparators(tmp_path):
+    cfg = _results(tmp_path, "fake_sst2", oos=False, head=False, seeds=(SEED,))
+    text = R.build_bootstrap(cfg, tmp_path, tmp_path / "reports").read_text()
+    assert "answer_or_defer" not in text and "| AUROC" not in text
+    assert "never_ask" in text and "validation set" in text
+
+
 def test_figures_written(tmp_path):
     cfg = _results(tmp_path, seeds=(SEED,))
     paths = R.build_figures(cfg, tmp_path, tmp_path / "reports")

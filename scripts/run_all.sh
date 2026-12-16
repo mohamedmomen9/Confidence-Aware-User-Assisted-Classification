@@ -95,12 +95,12 @@ done
 
 step "evaluate --ensemble $DATASET"
 "$PY" scripts/evaluate.py --config "$CONFIG" --ensemble $DEBUG
+step "latency $DATASET"  # before make_tables, so the latency table is built on the first run
+"$PY" scripts/latency.py --config "$CONFIG" $DEBUG
 step "make_tables $DATASET"
 "$PY" scripts/make_tables.py --config "$CONFIG" $DEBUG
 step "make_figures $DATASET"
 "$PY" scripts/make_figures.py --config "$CONFIG" $DEBUG
 step "examples $DATASET"
 "$PY" scripts/examples.py --config "$CONFIG" $DEBUG
-step "latency $DATASET"
-"$PY" scripts/latency.py --config "$CONFIG" $DEBUG
 echo; echo "== done $DATASET =="

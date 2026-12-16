@@ -341,7 +341,9 @@ def evaluate_run(cfg, dataset, seed, root="runs") -> dict:
     else:
         systems.update(_cauac_systems(cfg, cauac, temps, no_defer))
 
-    if no_oe is None:
+    if no_oe is None and no_defer:  # run_all.sh does not train it: identical to cauac without OOS
+        systems["cauac_no_oe"] = ({"skipped": "no OOS data (cauac_no_oe would equal cauac)"}, None)
+    elif no_oe is None:
         systems["cauac_no_oe"] = missing("cauac_no_oe")
     else:
         temps["T_A_no_oe"] = _fit_TA(cfg, no_oe)

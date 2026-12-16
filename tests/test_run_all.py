@@ -91,6 +91,8 @@ def test_marker_and_checkpoint_deletion_and_skip(env):
     assert r.returncode == 0, r.stdout + r.stderr
     assert not _calls(env, "scripts/train.py") and not _calls(env, "scripts/predict.py")
     assert _calls(env, "scripts/evaluate.py") and _calls(env, "scripts/latency.py")
+    order = [l.split()[0] for l in env["log"].read_text().splitlines()]
+    assert order.index("scripts/latency.py") < order.index("scripts/make_tables.py")
 
 
 def test_unfinished_run_without_marker_is_retrained(env):

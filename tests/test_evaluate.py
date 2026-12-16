@@ -175,7 +175,7 @@ def test_sst2_missing_no_oe_skipped(tmp_path):
     make_run(tmp_path, cfg, "baseline", oos=False, head=False)
     make_run(tmp_path, cfg, "cauac", oos=False, head=False, fast=True)
     res = E.evaluate_run(cfg, cfg["dataset"], SEED, root=tmp_path)
-    assert "skipped" in res["cauac_no_oe"] and "skipped" not in res["cauac"]
+    assert res["cauac_no_oe"]["skipped"].startswith("no OOS data") and "skipped" not in res["cauac"]
 
 
 def test_banking_like_per_extra(tmp_path):
