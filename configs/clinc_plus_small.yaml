@@ -1,0 +1,23 @@
+# Local sanity check on a CPU-only Mac (NOT the paper setup): small pretrained BERT,
+# full CLINC150-plus, 1 seed. Outputs go to runs_small/ and reports_small/ so they never
+# mix with the real bert-base results in runs/ and reports/.
+dataset: clinc_plus
+model_name_or_path: google/bert_uncased_L-4_H-256_A-4
+max_length: 64
+epochs: 3
+lr: 1.0e-4            # small BERTs need a higher LR than bert-base (Turc et al., 2019)
+weight_decay: 0.01
+batch_size: 32
+warmup_ratio: 0.1
+dropout: 0.1
+mc_passes: 20
+oe_lambda: 0.5
+temperature_range: [0.5, 5.0]
+grid_quantiles: 50
+target_answered_acc: 0.97
+target_oos_recall: 0.90
+ece_bins: 15
+seeds: [42]
+bootstrap_resamples: 1000
+runs_root: runs_small
+reports_root: reports_small

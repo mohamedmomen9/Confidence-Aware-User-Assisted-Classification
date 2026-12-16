@@ -58,6 +58,15 @@ def test_debug_config_isolated_roots():
     assert real["runs_root"] == "runs" and real["reports_root"] == "reports"
 
 
+def test_config_may_set_own_roots_but_debug_still_isolated():
+    small = str(ROOT / "configs" / "clinc_plus_small.yaml")
+    cfg = load_config(small)
+    assert cfg["runs_root"] == "runs_small" and cfg["reports_root"] == "reports_small"
+    assert cfg["dataset"] == "clinc_plus"
+    dbg = load_config(small, {"debug": True})
+    assert dbg["runs_root"] == "runs_debug" and dbg["reports_root"] == "reports_debug"
+
+
 def test_atomic_write_failure_leaves_no_target(tmp_path):
     import pytest
     from cauac.utils import atomic_write

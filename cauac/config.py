@@ -31,6 +31,7 @@ def load_config(path: str, overrides: dict | None = None) -> dict:
     cfg = _deep_merge(cfg, overrides)
     cfg["debug"] = debug
     # Debug runs never touch real results: separate roots (set here, not in the YAMLs).
-    cfg["runs_root"] = "runs_debug" if debug else "runs"
-    cfg["reports_root"] = "reports_debug" if debug else "reports"
+    # A config may name its own roots (e.g. a local sanity-check config), but debug always wins.
+    cfg["runs_root"] = "runs_debug" if debug else cfg.get("runs_root", "runs")
+    cfg["reports_root"] = "reports_debug" if debug else cfg.get("reports_root", "reports")
     return cfg
