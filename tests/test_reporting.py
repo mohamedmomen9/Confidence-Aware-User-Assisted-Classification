@@ -64,7 +64,7 @@ def test_all_tables_written_with_extras(tmp_path):
                 tmp_path / "reports" / "fake_clinc_latency_cuda.json")
     R.build_tables(cfg, tmp_path, tmp_path / "reports")
     t = tmp_path / "reports" / "tables"
-    for name in ["accuracy", "calibration", "ood", "clarification", "simulated_user",
+    for name in ["accuracy", "calibration", "ood", "clarification", "after_clarification", "simulated_user",
                  "ablation", "latency"]:
         assert (t / f"fake_clinc_{name}.md").exists() and (t / f"fake_clinc_{name}.csv").exists()
     ood = list(csv.reader(open(t / "fake_clinc_ood.csv")))
@@ -258,3 +258,20 @@ def test_latency_filename_has_device_tag():
     assert R.latency_filename("clinc_plus", "cuda") == "clinc_plus_latency_cuda.json"
     assert R.latency_filename("sst2", torch.device("cpu")) == "sst2_latency_cpu.json"
     assert R.latency_filename("x", torch.device("mps")) == "x_latency_mps.json"
+
+
+def test_after_clarification_table(tmp_path):
+    cfg = {"dataset": "fake", "seeds": [42]}
+    d = tmp_path / "runs" / "fake" / "results"
+    d.mkdir(parents=True)
+    after = {"acc_all": 0.8147, "acc_handled": 0.9614, "handled_rate": 0.8473}
+    res = {k: {"accuracy": 0.873, "after_clarification": after} for k in ("cauac", "never_ask")}
+    res["meta"] = {"extras": []}
+    (d / "42.json").write_text(json.dumps(res))
+    R.build_tables(cfg, tmp_path / "runs", tmp_path / "reports")
+    rows = list(csv.reader(open(tmp_path / "reports" / "tables" / "fake_after_clarification.csv")))
+    assert rows[0] == ["System", "Top-1 acc. (%)", "Acc. after clarification, all in-scope (%)",
+                       "Acc. after clarification, handled (%)", "Handled (%)"]
+    cauac = next(r for r in rows if r[0].startswith("CAUAC"))
+    assert cauac[1:] == ["87.30", "81.47", "96.14", "84.73"]
+    assert next(r for r in rows if r[0] == "BERT baseline")[1:] == ["—"] * 4

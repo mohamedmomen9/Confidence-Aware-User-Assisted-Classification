@@ -143,6 +143,7 @@ def _metrics(cfg, probs, labels, decisions, oos_score, source, extras):
         "nll": M.nll(probs, labels),
         **_oos_block(oos_score, decisions, probs, labels),
         "clarification": M.clarification_stats(decisions, probs, labels),
+        "after_clarification": M.accuracy_after_clarification(decisions, probs, labels),
         "aurc": M.aurc(conf[ind], correct[ind]) if ind.any() else None,
         "coverage": float(answered[ind].mean()) if ind.any() else None,
         "answered_acc": float(correct[answered].mean()) if answered.any() else None,

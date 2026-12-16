@@ -145,6 +145,10 @@ ABLATION_ROWS = [("CAUAC", "cauac"), ("paper rule (entropy)", "cauac_paper_rule"
                  ("fast MC", "cauac_fast_mc")]
 SIMUSER_ROWS = [("Never ask", "never_ask"), ("Answer or defer", "answer_or_defer"),
                 ("CAUAC (answer / clarify / defer)", "cauac")]
+AFTER_CLAR_ROWS = [("BERT baseline", "bert_baseline"), ("MC-BERT", "mc_bert"),
+                   ("Never ask", "never_ask"), ("Answer or defer", "answer_or_defer"),
+                   ("CAUAC (answer / clarify / defer)", "cauac"),
+                   ("CAUAC + Mahalanobis", "cauac_maha"), ("CAUAC, no temperature", "cauac_no_temp")]
 THRESH_ROWS = ABLATION_ROWS + [("Answer or defer", "answer_or_defer")]
 TAUS = [("τ_conf", "conf"), ("τ_MI", "mi"), ("τ_entropy", "entropy"), ("τ_head", "head"),
         ("τ_maha", "maha")]
@@ -236,6 +240,17 @@ def build_tables(cfg, runs_root, reports_root) -> list[Path]:
            _S(k, "clarification", "top2_recall", pct=True), _S(k, "clarification", "mean_conf")]
           for lab, k in [("CAUAC", "cauac"), ("CAUAC, no temperature", "cauac_no_temp"),
                          ("CAUAC (T_B)", "cauac_temp_B"), ("CAUAC + Mahalanobis", "cauac_maha")]])
+
+    emit("after_clarification",
+         ["System", "Top-1 acc. (%)", "Acc. after clarification, all in-scope (%)",
+          "Acc. after clarification, handled (%)", "Handled (%)"],
+         [[lab, _S(k, "accuracy", pct=True), _S(k, "after_clarification", "acc_all", pct=True),
+           _S(k, "after_clarification", "acc_handled", pct=True),
+           _S(k, "after_clarification", "handled_rate", pct=True)] for lab, k in AFTER_CLAR_ROWS],
+         ["In-scope test queries only. A clarified query counts as correct when the true intent is "
+          "one of the two offered (the simulated user picks it). 'All in-scope': a deferred in-scope "
+          "query counts as wrong. 'Handled': over answered or clarified queries only; 'Handled (%)' "
+          "is their share of in-scope queries. OOS queries are not included (see simulated_user)."])
 
     rows, note = flagged(SIMUSER_ROWS)
     emit("simulated_user", ["System", "Success (%)", "Extra turns"],

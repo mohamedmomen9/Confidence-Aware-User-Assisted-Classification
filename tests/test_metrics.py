@@ -1,9 +1,11 @@
 import json
 
 import numpy as np
+import pytest
 
 from cauac.decision import ANSWER, CLARIFY, DEFER
-from cauac.metrics import (accuracy, aurc, auroc, brier, clarification_stats, ece,
+from cauac.metrics import (accuracy, accuracy_after_clarification, aurc, auroc, brier,
+                           clarification_stats, ece,
                            fpr_at_95tpr, nll, paired_bootstrap, risk_coverage)
 
 
@@ -101,3 +103,26 @@ def test_bootstrap_skips_none():
     probs = np.tile([0.9, 0.1], (20, 1))
     r = paired_bootstrap(accuracy, (probs, labels), (probs, labels), n=200)
     assert r["skipped"] > 20
+
+
+def test_accuracy_after_clarification():
+    from cauac.decision import DEFER
+    # in-scope: answered right, answered wrong, clarified with truth in top-2, clarified without, deferred
+    # plus one OOS row that must be ignored
+    decisions = np.array([ANSWER, ANSWER, CLARIFY, CLARIFY, DEFER, ANSWER])
+    probs = np.array([[0.8, 0.1, 0.1], [0.8, 0.1, 0.1], [0.5, 0.4, 0.1],
+                      [0.5, 0.4, 0.1], [0.9, 0.05, 0.05], [0.9, 0.05, 0.05]])
+    labels = np.array([0, 1, 1, 2, 0, -1])
+    s = accuracy_after_clarification(decisions, probs, labels)
+    assert s["acc_all"] == pytest.approx(2 / 5)       # deferred in-scope counts as wrong
+    assert s["acc_handled"] == pytest.approx(2 / 4)   # deferred excluded
+    assert s["handled_rate"] == pytest.approx(4 / 5)
+    json.dumps(s)
+    # always answering: both versions equal top-1 accuracy
+    s = accuracy_after_clarification(np.full(4, ANSWER), probs[:4], labels[:4])
+    assert s["acc_all"] == s["acc_handled"] == pytest.approx(accuracy(probs[:4], labels[:4]))
+    # everything deferred / no in-scope rows
+    s = accuracy_after_clarification(np.full(2, DEFER), probs[:2], labels[:2])
+    assert s["acc_all"] == 0.0 and s["acc_handled"] is None and s["handled_rate"] == 0.0
+    s = accuracy_after_clarification(np.array([ANSWER]), probs[:1], np.array([-1]))
+    assert s == {"acc_all": None, "acc_handled": None, "handled_rate": None}

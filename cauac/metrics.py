@@ -99,6 +99,31 @@ def clarification_stats(decisions, probs, labels):
     return out
 
 
+def accuracy_after_clarification(decisions, probs, labels):
+    """In-scope accuracy once the simulated user has answered the clarifying question.
+
+    An answered query is correct if the top-1 intent is right; a clarified one if the true intent
+    is among the two offered (the user picks it). OOS rows are ignored.
+    acc_all: over all in-scope queries, a deferred in-scope query counts as wrong.
+    acc_handled: over in-scope queries that were answered or clarified (deferrals excluded);
+    handled_rate: the share of in-scope queries that were answered or clarified.
+    """
+    from cauac.decision import ANSWER, CLARIFY, DEFER
+
+    decisions, probs, labels = np.asarray(decisions), np.asarray(probs, float), np.asarray(labels)
+    ind = labels >= 0
+    if not ind.any():
+        return {"acc_all": None, "acc_handled": None, "handled_rate": None}
+    d, p, y = decisions[ind], probs[ind], labels[ind]
+    top1 = p.argmax(1) == y
+    top2 = (np.argsort(-p, axis=1)[:, :2] == y[:, None]).any(1)
+    ok = ((d == ANSWER) & top1) | ((d == CLARIFY) & top2)
+    handled = d != DEFER
+    return {"acc_all": float(ok.mean()),
+            "acc_handled": float(ok[handled].mean()) if handled.any() else None,
+            "handled_rate": float(handled.mean())}
+
+
 def risk_coverage(conf, correct):
     """Sort by confidence desc; coverage_i = i/N, risk_i = 1 - acc of top-i."""
     conf, correct = np.asarray(conf, float), np.asarray(correct, float)
