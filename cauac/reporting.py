@@ -68,11 +68,15 @@ def load_ensemble(cfg, root) -> dict:
 
 # ----------------------------------------------------------------------------- tables
 
-def _write_table(out_dir: Path, dataset: str, name: str, header: list[str], rows: list[list[str]]):
+def _write_table(out_dir: Path, dataset: str, name: str, header: list[str], rows: list[list[str]],
+                 notes: list[str] | None = None):
+    """<dataset>_<name>.md (table + note lines below it) and .csv (table only)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     base = out_dir / f"{dataset}_{name}"
     md = ["| " + " | ".join(header) + " |", "|" + "|".join(["---"] * len(header)) + "|"]
     md += ["| " + " | ".join(r) + " |" for r in rows]
+    if notes:
+        md += [""] + notes
     base.with_suffix(".md").write_text("\n".join(md) + "\n")
     with open(base.with_suffix(".csv"), "w", newline="") as f:
         w = csv.writer(f)
@@ -81,8 +85,15 @@ def _write_table(out_dir: Path, dataset: str, name: str, header: list[str], rows
     return base
 
 
+def _present(v) -> bool:
+    return v is not None and not (isinstance(v, float) and np.isnan(v))
+
+
 class _Src:
-    """Cell values for one table: per-seed results, the ensemble json, the latency json."""
+    """Cell values for one table: per-seed results, the ensemble json, the latency json.
+
+    A per-seed cell built from fewer seeds than there are results files gets an '(n=k)' suffix.
+    """
 
     def __init__(self, results, ensemble, latency):
         self.results, self.ensemble, self.latency = results, ensemble or {}, latency or {}
@@ -92,11 +103,21 @@ class _Src:
 
     def cell(self, spec):
         kind, path, percent = spec
+        if kind == "lit":
+            return path
         if kind == "seeds":
-            return fmt_cell(self.seeds(path), percent)
+            vals = self.seeds(path)
+            out = fmt_cell(vals, percent)
+            k = sum(_present(v) for v in vals)
+            return f"{out} (n={k})" if 0 < k < len(self.results) else out
         if kind == "ensemble":
             return fmt_cell([_get(self.ensemble, path)], percent)
         return fmt_cell([_get(self.latency, path)], percent)
+
+    def feasible(self, system):
+        """(feasible seeds, seeds with a threshold search) for `system`."""
+        flags = [f for f in self.seeds((system, "search", "feasible")) if f is not None]
+        return sum(bool(f) for f in flags), len(flags)
 
 
 def _S(*path, pct=False):
@@ -105,6 +126,10 @@ def _S(*path, pct=False):
 
 def _E(*path, pct=False):
     return ("ensemble", path, pct)
+
+
+def _L(text):
+    return ("lit", text, False)
 
 
 CALIB_ROWS = [("BERT baseline", "bert_baseline"), ("MC-BERT", "mc_bert"),
@@ -118,6 +143,14 @@ ABLATION_ROWS = [("CAUAC", "cauac"), ("paper rule (entropy)", "cauac_paper_rule"
                  ("+ Mahalanobis", "cauac_maha"), ("no OE", "cauac_no_oe"),
                  ("no temperature", "cauac_no_temp"), ("temperature B", "cauac_temp_B"),
                  ("fast MC", "cauac_fast_mc")]
+SIMUSER_ROWS = [("Never ask", "never_ask"), ("Answer or defer", "answer_or_defer"),
+                ("CAUAC (answer / clarify / defer)", "cauac")]
+THRESH_ROWS = ABLATION_ROWS + [("Answer or defer", "answer_or_defer")]
+TAUS = [("τ_conf", "conf"), ("τ_MI", "mi"), ("τ_entropy", "entropy"), ("τ_head", "head"),
+        ("τ_maha", "maha")]
+TEMPS = [("T_A", "T_A"), ("T_B", "T_B"), ("T_A (no-OE run)", "T_A_no_oe"),
+         ("T_A (fast MC caches)", "T_A_fast")]
+DAGGER = "†"
 
 
 def build_tables(cfg, runs_root, reports_root, latency_path=None) -> list[Path]:
@@ -132,12 +165,27 @@ def build_tables(cfg, runs_root, reports_root, latency_path=None) -> list[Path]:
     src = _Src(results, load_ensemble(cfg, runs_root), latency)
     out_dir = Path(reports_root) / "tables"
     written = []
+    seeds_note = (f"Mean ± std over {len(results)} seeds ({', '.join(map(str, results))}); "
+                  "'(n=k)' marks a cell computed from only k of them.")
 
-    def emit(name, header, rows):
+    def emit(name, header, rows, notes=()):
         # rows: [label, spec, spec, ...]
         body = [[r[0]] + [src.cell(s) for s in r[1:]] for r in rows]
-        written.append(_write_table(out_dir, ds, name, header, body))
+        written.append(_write_table(out_dir, ds, name, header, body, [seeds_note, *notes]))
         return body
+
+    def flagged(rows):
+        """Add DAGGER to labels of systems whose threshold search was infeasible on any seed."""
+        out, bad = [], []
+        for lab, k in rows:
+            ok, n = src.feasible(k)
+            if ok < n:
+                bad.append(f"{lab} ({n - ok}/{n})")
+                lab = f"{lab} {DAGGER}"
+            out.append((lab, k))
+        note = ([f"{DAGGER} threshold search infeasible (smallest-violation point reported) on "
+                 f"k/n seeds: {', '.join(bad)}."] if bad else [])
+        return out, note
 
     emit("accuracy", ["System", "Accuracy (%)"],
          [[lab, _S(k, "accuracy", pct=True)] for lab, k in
@@ -181,16 +229,34 @@ def build_tables(cfg, runs_root, reports_root, latency_path=None) -> list[Path]:
           for lab, k in [("CAUAC", "cauac"), ("CAUAC, no temperature", "cauac_no_temp"),
                          ("CAUAC (T_B)", "cauac_temp_B"), ("CAUAC + Mahalanobis", "cauac_maha")]])
 
+    rows, note = flagged(SIMUSER_ROWS)
     emit("simulated_user", ["System", "Success (%)", "Extra turns"],
          [[lab, _S(k, "simulated_user", "success_rate", pct=True),
-           _S(k, "simulated_user", "mean_extra_turns")]
-          for lab, k in [("Never ask", "never_ask"), ("Answer or defer", "answer_or_defer"),
-                         ("CAUAC (answer / clarify / defer)", "cauac")]])
+           _S(k, "simulated_user", "mean_extra_turns")] for lab, k in rows], note)
 
-    emit("ablation", ["Variant", "ECE", "AUROC", "Coverage (%)", "Answered acc. (%)", "Success (%)"],
-         [[lab, _S(k, "ece"), _S(k, "auroc"), _S(k, "coverage", pct=True),
+    rows, note = flagged(ABLATION_ROWS)
+    emit("ablation", ["Variant", "ECE", "AUROC", "AURC", "Coverage (%)", "Answered acc. (%)",
+                      "Success (%)"],
+         [[lab, _S(k, "ece"), _S(k, "auroc"), _S(k, "aurc"), _S(k, "coverage", pct=True),
            _S(k, "answered_acc", pct=True), _S(k, "simulated_user", "success_rate", pct=True)]
-          for lab, k in ABLATION_ROWS])
+          for lab, k in rows], note)
+
+    def feas_cell(k):
+        ok, n = src.feasible(k)
+        return _L(f"{ok}/{n}" if n else DASH)
+
+    dash = [_L(DASH)] * len(TAUS)
+    t_rows = [[lab, *[_S(k, "thresholds", t) for _, t in TAUS], _S(k, "temperature"), feas_cell(k)]
+              for lab, k in THRESH_ROWS]
+    t_rows += [[lab, *dash, _S("temperature", key), _L(DASH)] for lab, key in TEMPS]
+    at_bound = [f"{key} on seed {s}" for s, r in results.items()
+                for key, flag in (r.get("temperature_at_bound") or {}).items() if flag]
+    t_notes = ["Thresholds and temperatures are fit on validation only; T is the temperature the "
+               "system uses. 'Feasible (seeds)': seeds whose search met every target / seeds searched."]
+    if at_bound:
+        t_notes.append("Warning: temperature within 1% of a bound of temperature_range: "
+                       + ", ".join(at_bound) + ".")
+    emit("thresholds", ["System", *[h for h, _ in TAUS], "T", "Feasible (seeds)"], t_rows, t_notes)
 
     if latency:
         lat = lambda spec: ("latency", (spec,), False)  # noqa: E731
@@ -210,6 +276,9 @@ def _arrays(cfg, root, seed):
 
 def _succ(decisions, probs, labels):
     return simulate_user(decisions, probs, labels)["success_rate"]
+
+
+OODB = ("msp", "energy", "maha", "mc_entropy")
 
 
 def _auroc_fn(score, labels):
@@ -248,33 +317,48 @@ def build_bootstrap(cfg, runs_root, reports_root, seed=42) -> Path:
                      f"[{lo:+.4f}, {hi:+.4f}]" if lo is not None else DASH,
                      sig, "CAUAC" if better else b])
 
+    notes = []
     if has("cauac"):
-        bases = [b for b in ("mc_bert", "bert_baseline") if has(b)]
-        if bases:
-            def point(b, fn, ins):
-                v = fn(*ins(b))
-                return v
-
-            au_in = lambda s: (g(s, "oos_score"), g(s, "labels"))  # noqa: E731
-            ec_in = lambda s: (g(s, "probs"), g(s, "labels"))  # noqa: E731
-            aus = {b: point(b, _auroc_fn, au_in) for b in bases}
-            if all(v is not None for v in aus.values()) and aus:
-                best = max(aus, key=aus.get)
-                compare("AUROC", "cauac", best, _auroc_fn, au_in("cauac"), au_in(best), True)
-            ecs = {b: point(b, ece_fn, ec_in) for b in bases}
-            if all(v is not None for v in ecs.values()):
-                best = min(ecs, key=ecs.get)
-                compare("ECE", "cauac", best, ece_fn, ec_in("cauac"), ec_in(best), False)
-        if has("never_ask"):
-            su_in = lambda s: (g(s, "decisions"), g(s, "probs"), g(s, "labels"))  # noqa: E731
-            compare("Simulated-user success", "cauac", "never_ask", _succ, su_in("cauac"),
-                    su_in("never_ask"), True)
+        au_in = lambda s: (g(s, "oos_score"), g(s, "labels"))  # noqa: E731
+        ec_in = lambda s: (g(s, "probs"), g(s, "labels"))  # noqa: E731
+        # AUROC comparator: the OOS-detection baseline (baseline-model scores) with the best
+        # VALIDATION AUROC; its test scores are then compared with CAUAC's on the test set.
+        cands = {}
+        for b in OODB:
+            kv, kt = f"oodb_{b}__val_oos_score", f"oodb_{b}__oos_score"
+            if kv in arr and kt in arr and np.array_equal(arr["oodb__labels"], g("cauac", "labels")):
+                v = _auroc_fn(arr[kv], arr["oodb__val_labels"])
+                if v is not None:
+                    cands[b] = v
+        if cands:
+            best = max(cands, key=cands.get)
+            compare("AUROC", "cauac", best, _auroc_fn, au_in("cauac"),
+                    (arr[f"oodb_{best}__oos_score"], arr["oodb__labels"]), True)
+            notes.append("AUROC comparator: the OOS-detection baseline (" + ", ".join(cands)
+                         + f") with the highest validation AUROC, chosen on the validation set "
+                         f"({best}: {cands[best]:.4f}).")
+        # ECE comparator: bert_baseline / mc_bert with the lower VALIDATION ECE.
+        eces = {b: float(arr[f"{b}__val_ece"]) for b in ("bert_baseline", "mc_bert")
+                if has(b) and f"{b}__val_ece" in arr and not np.isnan(arr[f"{b}__val_ece"])}
+        if eces:
+            best = min(eces, key=eces.get)
+            compare("ECE", "cauac", best, ece_fn, ec_in("cauac"), ec_in(best), False)
+            notes.append("ECE comparator: BERT baseline or MC-BERT, whichever has the lower "
+                         f"ECE, chosen on the validation set ({best}: {eces[best]:.4f}).")
+        su_in = lambda s: (g(s, "decisions"), g(s, "probs"), g(s, "labels"))  # noqa: E731
+        for other in ("never_ask", "answer_or_defer"):
+            if has(other):
+                compare("Simulated-user success", "cauac", other, _succ, su_in("cauac"),
+                        su_in(other), True)
+        notes.append("Simulated-user comparators: never_ask (always answer) and answer_or_defer "
+                     "(no clarification), fixed by the spec.")
 
     md = [f"Paired bootstrap, {n} resamples, seed {seed} test set. diff = CAUAC minus comparator; "
           "significant if the 95% CI excludes 0.", "",
           "| Metric | System | Comparator | Diff | 95% CI | Significant | Better |",
           "|---|---|---|---|---|---|---|"]
     md += ["| " + " | ".join(r) + " |" for r in rows]
+    md += [""] + [f"- {x}" for x in notes]
     path.write_text("\n".join(md) + "\n")
     return path
 

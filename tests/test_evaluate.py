@@ -231,3 +231,56 @@ def test_ensemble(tmp_path):
     cfg1 = make_cfg("other", seeds=(42,))
     make_run(tmp_path, cfg1, "baseline", 42)
     assert "skipped" in E.evaluate_ensemble(cfg1, "other", root=tmp_path)
+
+
+def test_meta_records_search_settings(tmp_path):
+    cfg = make_cfg()
+    make_all(tmp_path, cfg)
+    meta = E.evaluate_run(cfg, cfg["dataset"], SEED, root=tmp_path)["meta"]
+    assert meta["target_answered_acc"] == 0.9 and meta["target_oos_recall"] == 0.8
+    assert meta["grid_quantiles"] == 10
+
+
+def test_temperature_at_bound_helper():
+    cfg = {"temperature_range": [0.5, 5.0]}
+    assert E.temperature_at_bound(cfg, 0.5) and E.temperature_at_bound(cfg, 0.504)
+    assert E.temperature_at_bound(cfg, 4.96) and E.temperature_at_bound(cfg, 5.0)
+    assert not E.temperature_at_bound(cfg, 0.51) and not E.temperature_at_bound(cfg, 1.3)
+    assert not E.temperature_at_bound(cfg, 4.94)
+
+
+def test_temperature_at_bound_flag(tmp_path, caplog):
+    # the synthetic logits are under-confident: the NLL optimum is far below 0.5, so every
+    # option-A/B fit is pinned at the lower bound of the default range
+    cfg = make_cfg()
+    make_all(tmp_path, cfg)
+    with caplog.at_level("WARNING", logger="cauac.evaluate"):
+        res = E.evaluate_run(cfg, cfg["dataset"], SEED, root=tmp_path)
+    assert set(res["temperature_at_bound"]) == set(res["temperature"])
+    for k in ("T_A", "T_B"):
+        assert res["temperature"][k] == pytest.approx(0.5, abs=0.005)
+        assert res["temperature_at_bound"][k] is True
+    assert any("T_A" in r.getMessage() and "bound" in r.getMessage() for r in caplog.records)
+    caplog.clear()
+    cfg2 = {**cfg, "temperature_range": [0.01, 5.0]}  # optimum now interior for the no-OE run
+    with caplog.at_level("WARNING", logger="cauac.evaluate"):
+        res2 = E.evaluate_run(cfg2, cfg["dataset"], SEED, root=tmp_path)
+    assert res2["temperature_at_bound"]["T_A_no_oe"] is False
+    assert not any("T_A_no_oe" in r.getMessage() for r in caplog.records)
+
+
+def test_ood_baseline_arrays_saved(tmp_path):
+    cfg = make_cfg()
+    make_all(tmp_path, cfg)
+    E.evaluate_run(cfg, cfg["dataset"], SEED, root=tmp_path)
+    arr = np.load(tmp_path / cfg["dataset"] / "results" / f"{SEED}_arrays.npz")
+    for m in ["msp", "energy", "maha", "mc_entropy"]:
+        assert arr[f"oodb_{m}__oos_score"].shape == arr["oodb__labels"].shape
+        assert arr[f"oodb_{m}__val_oos_score"].shape == arr["oodb__val_labels"].shape
+    np.testing.assert_array_equal(arr["oodb__labels"], arr["cauac__labels"])
+    assert (arr["oodb__val_labels"] == -1).any()
+    res = json.loads((tmp_path / cfg["dataset"] / "results" / f"{SEED}.json").read_text())
+    assert auroc(arr["oodb_energy__oos_score"], arr["oodb__labels"] == -1) == pytest.approx(
+        res["ood_baselines"]["energy"]["auroc"])
+    for s in ["bert_baseline", "mc_bert"]:
+        assert 0.0 <= float(arr[f"{s}__val_ece"]) <= 1.0

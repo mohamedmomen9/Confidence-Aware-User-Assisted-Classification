@@ -8,6 +8,7 @@ every extra split (`outputs_<extra>.npz`, e.g. BANKING's id_oos / ood_oos);
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +19,9 @@ from cauac.scores import (_softmax, fit_mahalanobis, fit_temperature_det, fit_te
                           mahalanobis_score, mc_probs, mean_probs, msp, mutual_information,
                           ood_prob, energy, total_entropy)
 from cauac.simulate import simulate_user
-from cauac.utils import run_dir, save_json
+from cauac.utils import atomic_write, run_dir, save_json
+
+log = logging.getLogger(__name__)
 
 _CORE = ("val", "test")
 
@@ -188,6 +191,8 @@ def _system(cfg, run, T, probs_v, sig_v, probs_t, sig_t, *, search=True, search_
 
 def _baseline_systems(cfg, run):
     out = {}
+    yv = run["val"]["labels"]
+    bins = cfg.get("ece_bins", 15)
     pv, pt = _softmax(run["val"]["det_logits"]), _softmax(run["test"]["det_logits"])
     out["bert_baseline"] = _system(cfg, run, None, pv, {}, pt, {}, search=False,
                                    oos_score=1.0 - msp(pt))
@@ -195,23 +200,39 @@ def _baseline_systems(cfg, run):
     pbar_t, _ = _mc_view(run["test"], 1.0)
     out["mc_bert"] = _system(cfg, run, 1.0, pbar_v, {}, pbar_t, {}, search=False,
                              oos_score=total_entropy(pbar_t))
+    # validation ECE: used by the bootstrap to pick the ECE comparator without looking at test
+    for name, p in (("bert_baseline", pv), ("mc_bert", pbar_v)):
+        v = M.ece(p, yv, bins)
+        out[name][1]["val_ece"] = np.float64(np.nan if v is None else v)
     return out
 
 
-def _ood_baselines(cfg, run):
-    z = run["test"]
-    K = z["det_logits"].shape[1]
+def _ood_scores(run, z, K):
     pt = _softmax(z["det_logits"])
     scores = {"msp": 1.0 - msp(pt), "energy": energy(z["det_logits"]),
               "mc_entropy": total_entropy(_mc_view(z, 1.0)[0])}
     stats = _maha_stats(run, K)
     scores["maha"] = mahalanobis_score(stats, z["features"]) if stats else None
+    return scores
+
+
+def _ood_baselines(cfg, run):
+    """(results entry, arrays): test metrics per baseline score; arrays hold the test and
+    validation scores (oodb_<name>__oos_score / __val_oos_score, shared oodb__labels /
+    oodb__val_labels) so the bootstrap can pick its comparator on validation."""
+    z = run["test"]
+    K = z["det_logits"].shape[1]
+    scores = _ood_scores(run, z, K)
+    val_scores = _ood_scores(run, run["val"], K)
     is_oos = z["labels"] == -1
     out = {}
+    arrays = {"oodb__labels": z["labels"], "oodb__val_labels": run["val"]["labels"]}
     for name, s in scores.items():
         if s is None:
             out[name] = {"skipped": "features_train.npz missing"}
             continue
+        arrays[f"oodb_{name}__oos_score"] = np.asarray(s, dtype=np.float64)
+        arrays[f"oodb_{name}__val_oos_score"] = np.asarray(val_scores[name], dtype=np.float64)
         e = {"auroc": M.auroc(s, is_oos), "fpr95": M.fpr_at_95tpr(s, is_oos)}
         if run["extras"]:
             e["per_extra"] = {}
@@ -220,17 +241,25 @@ def _ood_baselines(cfg, run):
                 e["per_extra"][ex] = {"auroc": M.auroc(s[m], is_oos[m]),
                                       "fpr95": M.fpr_at_95tpr(s[m], is_oos[m])}
         out[name] = e
-    return out
+    return out, arrays
+
+
+def _t_range(cfg):
+    return tuple(float(x) for x in cfg.get("temperature_range", (0.5, 5.0)))
 
 
 def _fit_TA(cfg, run):
-    return fit_temperature_mc(run["val"]["mc_logits"], run["val"]["labels"],
-                              t_range=tuple(cfg.get("temperature_range", (0.5, 5.0))))
+    return fit_temperature_mc(run["val"]["mc_logits"], run["val"]["labels"], t_range=_t_range(cfg))
 
 
 def _fit_TB(cfg, run):
-    return fit_temperature_det(run["val"]["det_logits"], run["val"]["labels"],
-                               t_range=tuple(cfg.get("temperature_range", (0.5, 5.0))))
+    return fit_temperature_det(run["val"]["det_logits"], run["val"]["labels"], t_range=_t_range(cfg))
+
+
+def temperature_at_bound(cfg, T, rel=0.01) -> bool:
+    """True if T lies within `rel` (1%) of either end of cfg temperature_range."""
+    lo, hi = _t_range(cfg)
+    return bool(abs(T - lo) <= rel * lo or abs(T - hi) <= rel * hi)
 
 
 def _rule_system(cfg, run, T, names, maha=None, search_conf=True, no_defer=False):
@@ -301,9 +330,10 @@ def evaluate_run(cfg, dataset, seed, root="runs") -> dict:
     if base is None:
         systems.update({s: missing("baseline") for s in ("bert_baseline", "mc_bert")})
         ood = {"skipped": "run 'baseline' or its val/test cache missing"}
+        ood_arrays = {}
     else:
         systems.update(_baseline_systems(cfg, base))
-        ood = _ood_baselines(cfg, base)
+        ood, ood_arrays = _ood_baselines(cfg, base)
 
     if cauac is None:
         for s in [*CAUAC_RULES, "cauac_no_temp", "cauac_temp_B", "answer_or_defer", "never_ask"]:
@@ -328,9 +358,17 @@ def evaluate_run(cfg, dataset, seed, root="runs") -> dict:
     results = {name: systems[name][0] for name in SYSTEMS}
     results["ood_baselines"] = ood
     results["temperature"] = temps
+    results["temperature_at_bound"] = {k: temperature_at_bound(cfg, t) for k, t in temps.items()}
+    for k, flag in results["temperature_at_bound"].items():
+        if flag:
+            log.warning("%s seed %s: %s = %.4f is within 1%% of a bound of temperature_range %s",
+                        dataset, seed, k, temps[k], list(_t_range(cfg)))
     results["meta"] = {"dataset": dataset, "seed": seed,
                        "extras": (cauac or base or {}).get("extras", []),
-                       "has_oos": has_oos, "deferral": not no_defer}
+                       "has_oos": has_oos, "deferral": not no_defer,
+                       "target_answered_acc": cfg["target_answered_acc"],
+                       "target_oos_recall": cfg.get("target_oos_recall"),
+                       "grid_quantiles": cfg.get("grid_quantiles", 50)}
 
     out_dir = Path(root) / dataset / "results"
     save_json(results, out_dir / f"{seed}.json")
@@ -339,11 +377,13 @@ def evaluate_run(cfg, dataset, seed, root="runs") -> dict:
         arr = systems[name][1]
         for k, v in (arr or {}).items():
             arrays[f"{name}__{k}"] = v
+    arrays.update(ood_arrays)
     for run in (cauac, base):
         if run is not None:
             arrays["meta__source"] = run["test"]["source"]
             break
-    np.savez_compressed(out_dir / f"{seed}_arrays.npz", **arrays)
+    with atomic_write(out_dir / f"{seed}_arrays.npz") as f:
+        np.savez_compressed(f, **arrays)
     return results
 
 

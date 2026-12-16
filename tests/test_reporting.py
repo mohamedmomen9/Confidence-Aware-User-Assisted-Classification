@@ -91,7 +91,97 @@ def test_bootstrap_written(tmp_path):
     assert p.name == "fake_clinc_bootstrap.md"
     for m in ("AUROC", "ECE", "Simulated-user success"):
         assert m in text
-    assert "never_ask" in text and "95% CI" in text
+    assert "never_ask" in text and "answer_or_defer" in text and "95% CI" in text
+    assert "chosen on the validation set" in text
+    auroc_row = next(l for l in text.splitlines() if l.startswith("| AUROC"))
+    assert any(f"| {b} |" in auroc_row for b in ("msp", "energy", "maha", "mc_entropy"))
+
+
+def _bootstrap_rows(text):
+    return {tuple(c.strip() for c in l.strip("|").split("|"))[0]: [c.strip() for c in l.strip("|").split("|")]
+            for l in text.splitlines() if l.startswith("| ") and not l.startswith("| Metric")}
+
+
+def test_bootstrap_comparator_chosen_on_validation(tmp_path):
+    cfg = _results(tmp_path, seeds=(SEED,))
+    p = tmp_path / cfg["dataset"] / "results" / f"{SEED}_arrays.npz"
+    arr = dict(np.load(p))
+    is_oos_v = arr["oodb__val_labels"] == -1
+    is_oos_t = arr["oodb__labels"] == -1
+    rng = np.random.default_rng(0)
+    for b in ("msp", "energy", "maha", "mc_entropy"):  # all baselines: chance on val
+        arr[f"oodb_{b}__val_oos_score"] = rng.random(len(is_oos_v))
+    # energy: perfect on validation but worst on test -> must still be the comparator
+    arr["oodb_energy__val_oos_score"] = is_oos_v.astype(float)
+    arr["oodb_energy__oos_score"] = (~is_oos_t).astype(float)
+    # ECE comparator from validation ECE too: make mc_bert look best on val
+    arr["bert_baseline__val_ece"] = np.float64(0.5)
+    arr["mc_bert__val_ece"] = np.float64(0.01)
+    np.savez(p, **arr)
+    text = R.build_bootstrap(cfg, tmp_path, tmp_path / "reports").read_text()
+    rows = _bootstrap_rows(text)
+    assert rows["AUROC"][2] == "energy"
+    assert rows["AUROC"][5] == "yes" and rows["AUROC"][6] == "CAUAC"
+    assert rows["ECE"][2] == "mc_bert"
+
+
+def _fake_results(d, seeds_feasible, with_no_oe=(42,), t_bound=False):
+    """Hand-written results JSONs. seeds_feasible: {seed: cauac search feasible?}."""
+    d.mkdir(parents=True, exist_ok=True)
+    for i, (s, feas) in enumerate(seeds_feasible.items()):
+        def sys_entry(thr, feasible, T):
+            return {"accuracy": 0.9, "ece": 0.03, "brier": 0.1, "nll": 0.2, "auroc": 0.9,
+                    "aurc": 0.05 + 0.01 * i, "coverage": 0.8, "answered_acc": 0.97,
+                    "clarification": {}, "simulated_user": {"success_rate": 0.9,
+                                                            "mean_extra_turns": 0.1},
+                    "thresholds": thr, "temperature": T,
+                    "search": None if thr is None else {"thresholds": thr, "feasible": feasible}}
+        res = {k: sys_entry(None, None, None) for k in ("bert_baseline", "mc_bert", "never_ask")}
+        res["cauac"] = sys_entry({"mi": 0.1 + 0.1 * i, "head": 0.5, "conf": 0.6}, feas, 1.2)
+        res["answer_or_defer"] = sys_entry({"mi": 0.1, "head": 0.5, "conf": 0.0}, True, 1.2)
+        res["cauac_maha"] = sys_entry({"mi": 0.1, "head": 0.5, "maha": 30.0, "conf": 0.6}, True, 1.2)
+        if s in with_no_oe:
+            res["cauac_no_oe"] = sys_entry({"mi": 0.2, "head": 0.4, "conf": 0.5}, True, 1.4)
+        else:
+            res["cauac_no_oe"] = {"skipped": "run 'cauac_no_oe' or its val/test cache missing"}
+        res["temperature"] = {"T_A": 1.2 + 0.2 * i, "T_B": 1.1}
+        res["temperature_at_bound"] = {"T_A": t_bound, "T_B": False}
+        res["meta"] = {"extras": []}
+        (d / f"{s}.json").write_text(json.dumps(res))
+
+
+def test_thresholds_table_and_flags(tmp_path):
+    cfg = {"dataset": "fake", "seeds": [42, 43]}
+    _fake_results(tmp_path / "runs" / "fake" / "results", {42: True, 43: False}, t_bound=True)
+    R.build_tables(cfg, tmp_path / "runs", tmp_path / "reports")
+    t = tmp_path / "reports" / "tables"
+    rows = list(csv.reader(open(t / "fake_thresholds.csv")))
+    h = rows[0]
+    for c in ("τ_conf", "τ_MI", "τ_head", "τ_maha", "T", "Feasible (seeds)"):
+        assert c in h, c
+    by = {r[0]: dict(zip(h, r)) for r in rows[1:]}
+    assert by["CAUAC"]["τ_MI"] == "0.150 ± 0.071"
+    assert by["CAUAC"]["τ_conf"] == "0.600 ± 0.000"
+    assert by["CAUAC"]["Feasible (seeds)"] == "1/2"
+    assert by["+ Mahalanobis"]["τ_maha"] == "30.000 ± 0.000" and by["+ Mahalanobis"]["τ_entropy"] == "—"
+    assert by["Answer or defer"]["Feasible (seeds)"] == "2/2"
+    assert by["no OE"]["Feasible (seeds)"] == "1/1" and by["no OE"]["T"] == "1.400 (n=1)"
+    assert by["T_A"]["T"] == "1.300 ± 0.141" and by["T_B"]["T"] == "1.100 ± 0.000"
+    md = (t / "fake_thresholds.md").read_text()
+    assert "T_A" in md and "bound" in md  # at-bound note
+    # infeasible flags + footnote in ablation and simulated-user tables
+    for name in ("ablation", "simulated_user"):
+        md = (t / f"fake_{name}.md").read_text()
+        assert ("| CAUAC † |" if name == "ablation" else "| CAUAC (answer / clarify / defer) † |") in md
+        assert "| Answer or defer |" in md or name == "ablation"
+        assert "† threshold search infeasible" in md and "1/2" in md, name
+    abl = list(csv.reader(open(t / "fake_ablation.csv")))
+    assert "AURC" in abl[0]
+    cauac = next(r for r in abl if r[0].startswith("CAUAC"))
+    assert cauac[abl[0].index("AURC")] == "0.055 ± 0.007"
+    no_oe = next(r for r in abl if r[0] == "no OE")
+    assert no_oe[abl[0].index("ECE")] == "0.030 (n=1)"  # partial seeds are marked
+    assert "over 2 seeds (42, 43)" in (t / "fake_accuracy.md").read_text()
 
 
 def test_figures_written(tmp_path):
