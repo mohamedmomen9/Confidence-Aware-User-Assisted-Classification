@@ -2,11 +2,26 @@
 # Usage: bash scripts/run_all.sh <config.yaml> [--debug]
 # Runs the whole pipeline for one dataset. Safe to re-run: finished train/predict steps are skipped,
 # unfinished training resumes from its last epoch checkpoint.
+#
+# Storage policy (keeps Drive usage low): once every predict step of a run has succeeded, the run dir
+# gets a `predicted.done` marker and its best.pt is deleted, except <runs_root>/<dataset>/cauac/42
+# (needed by latency.py). A run with `predicted.done` is never trained or predicted again.
 set -euo pipefail
 
-CONFIG="${1:?usage: run_all.sh <config> [--debug]}"
+usage() { echo "usage: bash scripts/run_all.sh <config.yaml> [--debug]" >&2; exit 2; }
+
+CONFIG=""
 DEBUG=""
-if [[ "${2:-}" == "--debug" ]]; then DEBUG="--debug"; fi
+for arg in "$@"; do
+  case "$arg" in
+    --debug) DEBUG="--debug" ;;
+    -*) echo "unknown option: $arg" >&2; usage ;;
+    *) if [[ -z "$CONFIG" ]]; then CONFIG="$arg"; else echo "unexpected argument: $arg" >&2; usage; fi ;;
+  esac
+done
+[[ -n "$CONFIG" ]] || usage
+[[ -f "$CONFIG" ]] || { echo "config not found: $CONFIG" >&2; usage; }
+CONFIG="$(cd "$(dirname "$CONFIG")" && pwd)/$(basename "$CONFIG")"  # absolute, before cd
 
 cd "$(dirname "$0")/.."
 if [[ -n "${PYTHON:-}" ]]; then PY="$PYTHON"
@@ -27,6 +42,7 @@ RUNS_ROOT=$(cfg_get "cfg['runs_root']")
 DATASET=$(cfg_get "cfg['dataset']")
 EPOCHS=$(cfg_get "cfg['epochs']")
 VARIANTS="baseline cauac cauac_no_oe"
+KEEP_CKPT="cauac/42"  # the only best.pt kept after prediction (latency)
 
 step() { echo; echo "== $* =="; }
 
@@ -40,11 +56,15 @@ sys.exit(0 if len(json.load(open(sys.argv[1]))) >= int(sys.argv[2]) else 1)" "$1
 for SEED in $SEEDS; do
   for V in $VARIANTS; do
     DIR="$RUNS_ROOT/$DATASET/$V/$SEED"
+    if [[ -f "$DIR/predicted.done" ]]; then
+      step "train+predict $DATASET $V seed=$SEED"; echo "skip (predicted.done)"; continue
+    fi
     step "train $DATASET $V seed=$SEED"
     if train_done "$DIR"; then echo "skip (already trained)"; else
       "$PY" scripts/train.py --config "$CONFIG" --variant "$V" --seed "$SEED" --resume $DEBUG
     fi
     step "predict $DATASET $V seed=$SEED"
+    # predict.py writes atomically and in a fixed order: features_train.npz last
     if [[ -f "$DIR/outputs_test.npz" && -f "$DIR/outputs_val.npz" && -f "$DIR/features_train.npz" ]]; then
       echo "skip (outputs exist)"
     else
@@ -52,11 +72,19 @@ for SEED in $SEEDS; do
     fi
     if [[ "$V" == "cauac" ]]; then
       step "predict --fast $DATASET $V seed=$SEED"
+      # fast mode writes outputs_test_fast.npz last
       if [[ -f "$DIR/outputs_test_fast.npz" && -f "$DIR/outputs_val_fast.npz" ]]; then
         echo "skip (outputs exist)"
       else
         "$PY" scripts/predict.py --config "$CONFIG" --variant "$V" --seed "$SEED" --fast $DEBUG
       fi
+    fi
+    touch "$DIR/predicted.done"
+    if [[ "$V/$SEED" != "$KEEP_CKPT" ]]; then
+      rm -f "$DIR/best.pt" "$DIR/last.pt"
+      echo "predicted.done written; best.pt deleted"
+    else
+      echo "predicted.done written; best.pt kept (latency)"
     fi
   done
   step "evaluate $DATASET seed=$SEED"

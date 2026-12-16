@@ -14,11 +14,15 @@ from cauac.utils import get_device
 
 
 def load_model_from_checkpoint(path) -> tuple[IntentModel, dict]:
-    """Rebuild an IntentModel from best.pt (meta + state_dict); returned in eval mode, on CPU."""
+    """Rebuild an IntentModel from best.pt (meta + state_dict); returned in eval mode, on CPU.
+
+    best.pt stores fp16 weights (storage policy); floating tensors are cast to float32 first.
+    """
     ck = torch.load(path, map_location="cpu", weights_only=False)
     meta = ck["meta"]
     model = IntentModel(meta["encoder"], meta["num_intents"], meta["dropout"], meta["with_ood_head"])
-    model.load_state_dict(ck["model"])
+    sd = {k: v.float() if v.is_floating_point() else v for k, v in ck["model"].items()}
+    model.load_state_dict(sd)
     model.eval()
     return model, meta
 

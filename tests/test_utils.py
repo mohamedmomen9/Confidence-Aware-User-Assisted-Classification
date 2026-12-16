@@ -56,3 +56,29 @@ def test_debug_config_isolated_roots():
     assert dbg["runs_root"] == "runs_debug" and dbg["reports_root"] == "reports_debug"
     real = load_config(CLINC)
     assert real["runs_root"] == "runs" and real["reports_root"] == "reports"
+
+
+def test_atomic_write_failure_leaves_no_target(tmp_path):
+    import pytest
+    from cauac.utils import atomic_write
+    target = tmp_path / "x.bin"
+    with pytest.raises(RuntimeError):
+        with atomic_write(target) as f:
+            f.write(b"partial")
+            raise RuntimeError("boom")
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []  # temp file cleaned up too
+    with atomic_write(target) as f:
+        f.write(b"ok")
+    assert target.read_bytes() == b"ok" and list(tmp_path.iterdir()) == [target]
+
+
+def test_atomic_write_keeps_previous_on_failure(tmp_path):
+    import pytest
+    from cauac.utils import atomic_write
+    target = tmp_path / "x.json"
+    save_json({"a": 1}, target)
+    with pytest.raises(TypeError):
+        save_json({"a": object()}, target)  # not serializable -> fails mid-write
+    assert load_json(target) == {"a": 1}
+    assert [p.name for p in tmp_path.iterdir()] == ["x.json"]

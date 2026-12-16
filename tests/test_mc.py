@@ -114,3 +114,31 @@ def test_predict_script_writes_caches(tmp_path):
     assert np.load(d / "outputs_test.npz")["mc_logits"].shape == (N, T, K)
     d = predict_all(cfg, bundle, "cauac", 0, fast=True, root=str(tmp_path))
     assert (d / "outputs_val_fast.npz").exists() and (d / "outputs_extra_fast.npz").exists()
+
+
+def test_predict_failed_write_leaves_no_partial_npz(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+
+    import pytest
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import predict
+    from cauac.data import DatasetBundle
+    from cauac.train import train_model
+    sp = _split()
+    bundle = DatasetBundle("synthetic", [f"i{k}" for k in range(K)], sp, sp, sp, {}, True)
+    cfg = {**CFG, "dataset": "synthetic", "epochs": 1, "lr": 1e-3, "weight_decay": 0.01,
+           "warmup_ratio": 0.1, "oe_lambda": 0.5, "mc_passes": T}
+    d = train_model(cfg, bundle, "cauac", 0, resume=False, root=str(tmp_path))
+    real = np.savez_compressed
+
+    def bad(f, **kw):
+        f.write(b"partial")
+        raise OSError("disk full")
+    monkeypatch.setattr(predict.np, "savez_compressed", bad)
+    with pytest.raises(OSError):
+        predict.predict_all(cfg, bundle, "cauac", 0, root=str(tmp_path))
+    assert not list(d.glob("*.npz")) and not list(d.glob("*.tmp"))
+    monkeypatch.setattr(predict.np, "savez_compressed", real)
+    predict.predict_all(cfg, bundle, "cauac", 0, root=str(tmp_path))
+    assert (d / "outputs_test.npz").exists() and not list(d.glob("*.tmp"))

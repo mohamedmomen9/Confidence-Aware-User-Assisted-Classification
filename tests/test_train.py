@@ -32,8 +32,10 @@ def _cfg(epochs=2):
 
 def test_train_writes_artifacts(bundle, tmp_path):
     d = train_model(_cfg(1), bundle, "cauac", 0, resume=False, root=str(tmp_path))
-    for f in ["best.pt", "last.pt", "config.yaml", "train_log.json"]:
+    for f in ["best.pt", "config.yaml", "train_log.json"]:
         assert (d / f).exists()
+    assert not (d / "last.pt").exists()  # deleted once the final epoch is done
+    assert not list(d.glob("*.tmp"))
     best = torch.load(d / "best.pt", map_location="cpu")
     assert best["meta"]["with_ood_head"] and best["meta"]["num_intents"] == 4
     assert best["meta"]["intent_names"] == bundle.intent_names
@@ -57,9 +59,43 @@ def test_resume_continues(bundle, tmp_path):
     part = train_model(_cfg(2), bundle, "cauac", 0, resume=False,
                        max_epochs_this_call=1, root=str(tmp_path / "res"))
     assert len(load_json(part / "train_log.json")) == 1
+    assert (part / "last.pt").exists()  # unfinished run keeps its resume checkpoint
     res = train_model(_cfg(2), bundle, "cauac", 0, resume=True, root=str(tmp_path / "res"))
     assert len(load_json(res / "train_log.json")) == 2
-    a = torch.load(full / "last.pt", map_location="cpu")["model"]
-    b = torch.load(res / "last.pt", map_location="cpu")["model"]
+    assert not (res / "last.pt").exists() and not (full / "last.pt").exists()
+    assert load_json(full / "train_log.json") == load_json(res / "train_log.json")
+    a = torch.load(full / "best.pt", map_location="cpu")["model"]
+    b = torch.load(res / "best.pt", map_location="cpu")["model"]
     for k in a:
-        assert torch.allclose(a[k].float(), b[k].float(), atol=1e-6), k
+        assert torch.equal(a[k], b[k]), k
+
+
+def test_best_pt_fp16_roundtrip(bundle, tmp_path):
+    from cauac.mc import load_model_from_checkpoint
+    d = train_model(_cfg(1), bundle, "cauac", 0, resume=False, root=str(tmp_path))
+    sd = torch.load(d / "best.pt", map_location="cpu")["model"]
+    floats = [v for v in sd.values() if v.is_floating_point()]
+    assert floats and all(v.dtype == torch.float16 for v in floats)
+    model, meta = load_model_from_checkpoint(d / "best.pt")
+    assert meta["num_intents"] == 4
+    loaded = model.state_dict()
+    for k, v in sd.items():
+        if v.is_floating_point():
+            assert loaded[k].dtype == torch.float32, k
+            assert torch.equal(loaded[k], v.float()), k
+        else:
+            assert torch.equal(loaded[k], v), k
+
+
+def test_failed_checkpoint_write_leaves_no_partial_file(bundle, tmp_path, monkeypatch):
+    import cauac.train as tr
+
+    def bad_save(obj, f, *a, **k):
+        f.write(b"partial bytes")
+        raise OSError("disk full")
+    monkeypatch.setattr(tr.torch, "save", bad_save)
+    with pytest.raises(OSError):
+        train_model(_cfg(1), bundle, "cauac", 0, resume=False, root=str(tmp_path))
+    d = tmp_path / "synthetic" / "cauac" / "0"
+    assert not (d / "best.pt").exists() and not (d / "last.pt").exists()
+    assert not list(d.glob("*.tmp"))

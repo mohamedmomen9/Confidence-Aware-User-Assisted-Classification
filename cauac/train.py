@@ -1,4 +1,10 @@
-"""Training loop with per-epoch checkpoint/resume."""
+"""Training loop with per-epoch checkpoint/resume.
+
+Storage policy: `best.pt` holds fp16 weights + meta (cast back to float32 by
+`cauac.mc.load_model_from_checkpoint`); `last.pt` (full fp32 resume state) is
+written after every epoch except the last and deleted once the final epoch is
+done. All checkpoint writes are atomic (temp file + os.replace).
+"""
 from __future__ import annotations
 
 import random
@@ -12,7 +18,7 @@ from transformers import AutoTokenizer, get_linear_schedule_with_warmup
 
 from cauac.data import DatasetBundle, Split
 from cauac.model import IntentModel, baseline_loss, cauac_loss
-from cauac.utils import get_device, run_dir, save_json, set_seed
+from cauac.utils import atomic_write, get_device, run_dir, save_json, set_seed
 
 VARIANTS = ("baseline", "cauac", "cauac_no_oe")
 
@@ -50,6 +56,17 @@ def _set_rng_state(s: dict) -> None:
         torch.cuda.set_rng_state_all(s["cuda"])
     np.random.set_state(s["numpy"])
     random.setstate(s["python"])
+
+
+def _save(obj, path: Path) -> None:
+    with atomic_write(path) as f:
+        torch.save(obj, f)
+
+
+def half_state_dict(sd: dict) -> dict:
+    """Floating-point tensors -> fp16 (CPU copies); everything else unchanged."""
+    return {k: (v.detach().to("cpu", torch.float16) if v.is_floating_point() else v.detach().cpu())
+            for k, v in sd.items()}
 
 
 def train_model(cfg: dict, bundle: DatasetBundle, variant: str, seed: int, resume: bool,
@@ -131,13 +148,17 @@ def train_model(cfg: dict, bundle: DatasetBundle, variant: str, seed: int, resum
         log.append({"epoch": epoch + 1, "train_loss": float(np.mean(losses)), "val_acc": val_acc})
         if val_acc > best_acc:
             best_acc = val_acc
-            torch.save({"model": model.state_dict(), "meta": meta, "epoch": epoch + 1,
-                        "val_acc": val_acc}, out_dir / "best.pt")
-        torch.save({"model": model.state_dict(), "optimizer": optim.state_dict(),
-                    "scheduler": sched.state_dict(),
-                    "scaler": scaler.state_dict() if use_amp else None,
-                    "epoch": epoch + 1, "best_val_acc": best_acc, "log": log,
-                    "rng": _rng_state(), "meta": meta}, last_path)
+            _save({"model": half_state_dict(model.state_dict()), "meta": meta, "epoch": epoch + 1,
+                   "val_acc": val_acc, "dtype": "float16"}, out_dir / "best.pt")
+        final = epoch + 1 >= epochs
+        if not final:
+            _save({"model": model.state_dict(), "optimizer": optim.state_dict(),
+                   "scheduler": sched.state_dict(),
+                   "scaler": scaler.state_dict() if use_amp else None,
+                   "epoch": epoch + 1, "best_val_acc": best_acc, "log": log,
+                   "rng": _rng_state(), "meta": meta}, last_path)
         save_json(log, out_dir / "train_log.json")
+        if final:
+            last_path.unlink(missing_ok=True)  # training complete: resume state no longer needed
         done_this_call += 1
     return out_dir
