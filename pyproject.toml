@@ -12,3 +12,4 @@ packages = ["cauac"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["network: tests that download datasets (deselect with -m \"not network\")"]
