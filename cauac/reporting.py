@@ -139,7 +139,8 @@ OOD_CAUAC = [("CAUAC", "cauac"), ("CAUAC, paper rule", "cauac_paper_rule"),
              ("CAUAC, head only", "cauac_head_only"), ("CAUAC, MI only", "cauac_mi_only"),
              ("CAUAC + Mahalanobis", "cauac_maha"), ("CAUAC, no OE", "cauac_no_oe"),
              ("CAUAC, entropy only", "cauac_entropy_only"),
-             ("CAUAC, Mahalanobis + entropy", "cauac_maha_entropy")]
+             ("CAUAC, Mahalanobis + entropy", "cauac_maha_entropy"),
+             ("CAUAC, Mahalanobis + entropy + success objective", "cauac_maha_entropy_success")]
 ABLATION_ROWS = [("CAUAC", "cauac"), ("paper rule (entropy)", "cauac_paper_rule"),
                  ("head only", "cauac_head_only"), ("MI only", "cauac_mi_only"),
                  ("+ Mahalanobis", "cauac_maha"), ("no OE", "cauac_no_oe"),
@@ -147,12 +148,14 @@ ABLATION_ROWS = [("CAUAC", "cauac"), ("paper rule (entropy)", "cauac_paper_rule"
                  ("fast MC", "cauac_fast_mc"), ("entropy only", "cauac_entropy_only"),
                  ("Mahalanobis + entropy", "cauac_maha_entropy"),
                  ("success objective", "cauac_success"),
-                 ("entropy + success objective", "cauac_entropy_success")]
+                 ("entropy + success objective", "cauac_entropy_success"),
+                 ("Mahalanobis + entropy + success objective", "cauac_maha_entropy_success")]
 SIMUSER_ROWS = [("Never ask", "never_ask"), ("Answer or defer", "answer_or_defer"),
                 ("CAUAC (answer / clarify / defer)", "cauac"),
                 ("CAUAC, Mahalanobis + entropy", "cauac_maha_entropy"),
                 ("CAUAC, success objective", "cauac_success"),
-                ("CAUAC, entropy + success objective", "cauac_entropy_success")]
+                ("CAUAC, entropy + success objective", "cauac_entropy_success"),
+                ("CAUAC, Mahalanobis + entropy + success objective", "cauac_maha_entropy_success")]
 AFTER_CLAR_ROWS = [("BERT baseline", "bert_baseline"), ("MC-BERT", "mc_bert"),
                    ("Never ask", "never_ask"), ("Answer or defer", "answer_or_defer"),
                    ("CAUAC (answer / clarify / defer)", "cauac"),
@@ -160,7 +163,9 @@ AFTER_CLAR_ROWS = [("BERT baseline", "bert_baseline"), ("MC-BERT", "mc_bert"),
                    ("CAUAC, entropy only", "cauac_entropy_only"),
                    ("CAUAC, Mahalanobis + entropy", "cauac_maha_entropy"),
                    ("CAUAC, success objective", "cauac_success"),
-                   ("CAUAC, entropy + success objective", "cauac_entropy_success")]
+                   ("CAUAC, entropy + success objective", "cauac_entropy_success"),
+                   ("CAUAC, Mahalanobis + entropy + success objective",
+                    "cauac_maha_entropy_success")]
 THRESH_ROWS = ABLATION_ROWS + [("Answer or defer", "answer_or_defer")]
 TAUS = [("τ_conf", "conf"), ("τ_MI", "mi"), ("τ_entropy", "entropy"), ("τ_head", "head"),
         ("τ_maha", "maha")]
@@ -253,7 +258,9 @@ def build_tables(cfg, runs_root, reports_root) -> list[Path]:
           for lab, k in [("CAUAC", "cauac"), ("CAUAC, no temperature", "cauac_no_temp"),
                          ("CAUAC (T_B)", "cauac_temp_B"), ("CAUAC + Mahalanobis", "cauac_maha"),
                          ("CAUAC, success objective", "cauac_success"),
-                         ("CAUAC, entropy + success objective", "cauac_entropy_success")]])
+                         ("CAUAC, entropy + success objective", "cauac_entropy_success"),
+                         ("CAUAC, Mahalanobis + entropy + success objective",
+                          "cauac_maha_entropy_success")]])
 
     emit("after_clarification",
          ["System", "Top-1 acc. (%)", "Acc. after clarification, all in-scope (%)",
@@ -273,10 +280,13 @@ def build_tables(cfg, runs_root, reports_root) -> list[Path]:
 
     rows, note = flagged(ABLATION_ROWS)
     emit("ablation", ["Variant", "ECE", "AUROC", "AURC", "Coverage (%)", "Answered acc. (%)",
-                      "Success (%)"],
+                      "Val. success (%)", "Success (%)"],
          [[lab, _S(k, "ece"), _S(k, "auroc"), _S(k, "aurc"), _S(k, "coverage", pct=True),
-           _S(k, "answered_acc", pct=True), _S(k, "simulated_user", "success_rate", pct=True)]
-          for lab, k in rows], note)
+           _S(k, "answered_acc", pct=True), _S(k, "search", "val_success", pct=True),
+           _S(k, "simulated_user", "success_rate", pct=True)]
+          for lab, k in rows],
+         list(note) + ["'Val. success' is simulated-user success on the validation set at the "
+                       "chosen thresholds; use it, not the test columns, to pick a variant."])
 
     def feas_cell(k):
         ok, n = src.feasible(k)

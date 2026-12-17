@@ -73,9 +73,10 @@ def test_all_tables_written_with_extras(tmp_path):
     assert "MSP (baseline)" in labels and "Ensemble (MSP)" in labels and "CAUAC" in labels
     assert "CAUAC, Mahalanobis + entropy" in labels
     abl = {r[0]: r for r in csv.reader(open(t / "fake_clinc_ablation.csv"))}
+    assert abl["Variant"][-2:] == ["Val. success (%)", "Success (%)"]
     for lab in ["entropy only", "Mahalanobis + entropy", "success objective",
-                "entropy + success objective"]:
-        assert lab in abl and abl[lab][-1] != "—", lab
+                "entropy + success objective", "Mahalanobis + entropy + success objective"]:
+        assert lab in abl and abl[lab][-1] != "—" and abl[lab][-2] != "—", lab
     sim = [r[0] for r in csv.reader(open(t / "fake_clinc_simulated_user.csv"))]
     assert "CAUAC, success objective" in sim
     ens = next(r for r in ood if r[0] == "Ensemble (MSP)")

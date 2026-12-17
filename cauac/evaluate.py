@@ -40,6 +40,7 @@ CAUAC_RULES = {
 SUCCESS_RULES = {
     "cauac_success": ("mi", "head"),
     "cauac_entropy_success": ("entropy",),
+    "cauac_maha_entropy_success": ("entropy", "maha"),
 }
 
 
@@ -313,8 +314,16 @@ def _cauac_systems(cfg, run, temps, no_defer=False):
                 continue
         out[name] = _rule_system(cfg, run, T_A, names, maha, no_defer=no_defer)
     for name, names in SUCCESS_RULES.items():
-        out[name] = (dict(NO_OOS), None) if no_defer else \
-            _rule_system(cfg, run, T_A, names, objective="success")
+        if no_defer:
+            out[name] = (dict(NO_OOS), None)
+            continue
+        maha = None
+        if "maha" in names:
+            maha = _maha_stats(run, K)
+            if maha is None:
+                out[name] = ({"skipped": "features_train.npz missing"}, None)
+                continue
+        out[name] = _rule_system(cfg, run, T_A, names, maha, objective="success")
     main = CAUAC_RULES["cauac"]
     out["cauac_no_temp"] = _rule_system(cfg, run, 1.0, main, no_defer=no_defer)
     out["cauac_temp_B"] = _rule_system(cfg, run, T_B, main, no_defer=no_defer)
