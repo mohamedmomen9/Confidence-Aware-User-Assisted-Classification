@@ -25,23 +25,22 @@ log = logging.getLogger(__name__)
 
 _CORE = ("val", "test")
 
-# CAUAC deferral rules evaluated on the cauac run with T_A.
-CAUAC_RULES = {
-    "cauac": ("mi", "head"),
-    "cauac_paper_rule": ("entropy", "head"),
-    "cauac_head_only": ("head",),
-    "cauac_mi_only": ("mi",),
-    "cauac_maha": ("mi", "head", "maha"),
-    "cauac_entropy_only": ("entropy",),
-    "cauac_maha_entropy": ("entropy", "maha"),
+# CAUAC decision rules evaluated on the cauac run with T_A: name -> (deferral signals,
+# threshold-search objective). "cauac" is the proposed method: defer on predictive entropy or
+# Mahalanobis distance, thresholds chosen to maximize simulated-user success on validation under
+# the answered-accuracy / OOS-recall constraints. The other entries are ablations of it.
+RULES = {
+    "cauac": (("entropy", "maha"), "success"),
+    "cauac_entropy_only": (("entropy",), "success"),         # - Mahalanobis
+    "cauac_maha_only": (("maha",), "success"),               # - entropy
+    "cauac_coverage": (("entropy", "maha"), "coverage"),     # - success objective
+    "cauac_mi_head": (("mi", "head"), "coverage"),           # initial design (MI + OOD head)
+    "cauac_mi_head_success": (("mi", "head"), "success"),    # initial signals, success objective
+    "cauac_paper_rule": (("entropy", "head"), "coverage"),   # original paper rule
+    "cauac_head_only": (("head",), "success"),
+    "cauac_mi_only": (("mi",), "success"),
 }
-# Same deferral signals as in CAUAC_RULES, but thresholds chosen to maximize simulated-user
-# success on validation (same accuracy / OOS-recall constraints) instead of coverage.
-SUCCESS_RULES = {
-    "cauac_success": ("mi", "head"),
-    "cauac_entropy_success": ("entropy",),
-    "cauac_maha_entropy_success": ("entropy", "maha"),
-}
+MAIN = RULES["cauac"]
 
 
 # ----------------------------------------------------------------------------- loading
@@ -274,10 +273,19 @@ def temperature_at_bound(cfg, T, rel=0.01) -> bool:
     return bool(abs(T - lo) <= rel * lo or abs(T - hi) <= rel * hi)
 
 
-def _rule_system(cfg, run, T, names, maha=None, search_conf=True, no_defer=False,
-                 objective="coverage"):
+def _rule_system(cfg, run, T, rule, search_conf=True, no_defer=False):
+    """rule = (deferral signal names, objective). Fits Mahalanobis on the run's train features
+    when the rule uses it."""
+    names, objective = rule
+    maha = None
     if no_defer:
-        names, maha = (), None
+        # no OOS data: no deferral, and the success objective would clarify almost everything
+        # (both classes fit in a top-2 question on SST-2), so fall back to coverage
+        names, objective = (), "coverage"
+    elif "maha" in names:
+        maha = _maha_stats(run, run["val"]["mc_logits"].shape[2])
+        if maha is None or "features" not in run["val"] or "features" not in run["test"]:
+            return {"skipped": "Mahalanobis features missing"}, None
     pv, sv = _mc_view(run["val"], T, names, maha)
     pt, st = _mc_view(run["test"], T, names, maha)
     return _system(cfg, run, T, pv, sv, pt, st, search_conf=search_conf, no_defer=no_defer,
@@ -285,10 +293,8 @@ def _rule_system(cfg, run, T, names, maha=None, search_conf=True, no_defer=False
 
 
 # Systems that only differ from CAUAC in how they defer: meaningless without OOS data.
-DEFER_ONLY = ("cauac_paper_rule", "cauac_head_only", "cauac_mi_only", "cauac_maha",
-              "cauac_entropy_only", "cauac_maha_entropy", "answer_or_defer",
-              # without OOS data the success objective just clarifies everything
-              *SUCCESS_RULES)
+# Without OOS data "cauac" only answers or clarifies; these would add nothing.
+DEFER_ONLY = tuple(k for k in RULES if k != "cauac") + ("answer_or_defer",)
 NO_OOS = {"skipped": "no OOS data"}
 
 
@@ -301,34 +307,15 @@ def _cauac_systems(cfg, run, temps, no_defer=False):
     out = {}
     T_A = temps["T_A"] = _fit_TA(cfg, run)
     T_B = temps["T_B"] = _fit_TB(cfg, run)
-    K = run["val"]["mc_logits"].shape[2]
-    for name, names in CAUAC_RULES.items():
+    for name, rule in RULES.items():
         if no_defer and name in DEFER_ONLY:
             out[name] = (dict(NO_OOS), None)
             continue
-        maha = None
-        if "maha" in names:
-            maha = _maha_stats(run, K)
-            if maha is None:
-                out[name] = ({"skipped": "features_train.npz missing"}, None)
-                continue
-        out[name] = _rule_system(cfg, run, T_A, names, maha, no_defer=no_defer)
-    for name, names in SUCCESS_RULES.items():
-        if no_defer:
-            out[name] = (dict(NO_OOS), None)
-            continue
-        maha = None
-        if "maha" in names:
-            maha = _maha_stats(run, K)
-            if maha is None:
-                out[name] = ({"skipped": "features_train.npz missing"}, None)
-                continue
-        out[name] = _rule_system(cfg, run, T_A, names, maha, objective="success")
-    main = CAUAC_RULES["cauac"]
-    out["cauac_no_temp"] = _rule_system(cfg, run, 1.0, main, no_defer=no_defer)
-    out["cauac_temp_B"] = _rule_system(cfg, run, T_B, main, no_defer=no_defer)
+        out[name] = _rule_system(cfg, run, T_A, rule, no_defer=no_defer)
+    out["cauac_no_temp"] = _rule_system(cfg, run, 1.0, MAIN, no_defer=no_defer)
+    out["cauac_temp_B"] = _rule_system(cfg, run, T_B, MAIN, no_defer=no_defer)
     out["answer_or_defer"] = (dict(NO_OOS), None) if no_defer else \
-        _rule_system(cfg, run, T_A, main, search_conf=False)
+        _rule_system(cfg, run, T_A, MAIN, search_conf=False)
     pv, _ = _mc_view(run["val"], T_A)
     pt, _ = _mc_view(run["test"], T_A)
     out["never_ask"] = _system(cfg, run, T_A, pv, {}, pt, {}, search=False,
@@ -336,7 +323,7 @@ def _cauac_systems(cfg, run, temps, no_defer=False):
     return out
 
 
-SYSTEMS = ["bert_baseline", "mc_bert", *CAUAC_RULES, *SUCCESS_RULES, "cauac_no_oe", "cauac_no_temp",
+SYSTEMS = ["bert_baseline", "mc_bert", *RULES, "cauac_no_oe", "cauac_no_temp",
            "cauac_temp_B", "cauac_fast_mc", "answer_or_defer", "never_ask"]
 
 
@@ -363,7 +350,7 @@ def evaluate_run(cfg, dataset, seed, root="runs") -> dict:
         ood, ood_arrays = _ood_baselines(cfg, base)
 
     if cauac is None:
-        for s in [*CAUAC_RULES, *SUCCESS_RULES, "cauac_no_temp", "cauac_temp_B", "answer_or_defer", "never_ask"]:
+        for s in [*RULES, "cauac_no_temp", "cauac_temp_B", "answer_or_defer", "never_ask"]:
             systems[s] = (dict(NO_OOS), None) if no_defer and s in DEFER_ONLY else missing("cauac")
     else:
         systems.update(_cauac_systems(cfg, cauac, temps, no_defer))
@@ -374,14 +361,14 @@ def evaluate_run(cfg, dataset, seed, root="runs") -> dict:
         systems["cauac_no_oe"] = missing("cauac_no_oe")
     else:
         temps["T_A_no_oe"] = _fit_TA(cfg, no_oe)
-        systems["cauac_no_oe"] = _rule_system(cfg, no_oe, temps["T_A_no_oe"], CAUAC_RULES["cauac"],
+        systems["cauac_no_oe"] = _rule_system(cfg, no_oe, temps["T_A_no_oe"], MAIN,
                                               no_defer=no_defer)
 
     if fast is None:
         systems["cauac_fast_mc"] = ({"skipped": "fast MC caches missing"}, None)
     else:
         temps["T_A_fast"] = _fit_TA(cfg, fast)
-        systems["cauac_fast_mc"] = _rule_system(cfg, fast, temps["T_A_fast"], CAUAC_RULES["cauac"],
+        systems["cauac_fast_mc"] = _rule_system(cfg, fast, temps["T_A_fast"], MAIN,
                                                 no_defer=no_defer)
 
     results = {name: systems[name][0] for name in SYSTEMS}

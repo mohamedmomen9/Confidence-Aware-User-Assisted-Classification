@@ -133,39 +133,32 @@ def _L(text):
 
 
 CALIB_ROWS = [("BERT baseline", "bert_baseline"), ("MC-BERT", "mc_bert"),
-              ("CAUAC, no temperature", "cauac_no_temp"), ("CAUAC (T_A)", "cauac"),
+              ("CAUAC, no temperature", "cauac_no_temp"), ("CAUAC (ours, T_A)", "cauac"),
               ("CAUAC (T_B)", "cauac_temp_B")]
-OOD_CAUAC = [("CAUAC", "cauac"), ("CAUAC, paper rule", "cauac_paper_rule"),
+OOD_CAUAC = [("CAUAC (ours)", "cauac"), ("CAUAC, entropy only", "cauac_entropy_only"),
+             ("CAUAC, Mahalanobis only", "cauac_maha_only"),
+             ("CAUAC, MI + OOD head (initial design)", "cauac_mi_head"),
+             ("CAUAC, paper rule (entropy + head)", "cauac_paper_rule"),
              ("CAUAC, head only", "cauac_head_only"), ("CAUAC, MI only", "cauac_mi_only"),
-             ("CAUAC + Mahalanobis", "cauac_maha"), ("CAUAC, no OE", "cauac_no_oe"),
-             ("CAUAC, entropy only", "cauac_entropy_only"),
-             ("CAUAC, Mahalanobis + entropy", "cauac_maha_entropy"),
-             ("CAUAC, Mahalanobis + entropy + success objective", "cauac_maha_entropy_success")]
-ABLATION_ROWS = [("CAUAC", "cauac"), ("paper rule (entropy)", "cauac_paper_rule"),
-                 ("head only", "cauac_head_only"), ("MI only", "cauac_mi_only"),
-                 ("+ Mahalanobis", "cauac_maha"), ("no OE", "cauac_no_oe"),
-                 ("no temperature", "cauac_no_temp"), ("temperature B", "cauac_temp_B"),
-                 ("fast MC", "cauac_fast_mc"), ("entropy only", "cauac_entropy_only"),
-                 ("Mahalanobis + entropy", "cauac_maha_entropy"),
-                 ("success objective", "cauac_success"),
-                 ("entropy + success objective", "cauac_entropy_success"),
-                 ("Mahalanobis + entropy + success objective", "cauac_maha_entropy_success")]
+             ("CAUAC, no OE", "cauac_no_oe")]
+ABLATION_ROWS = [("CAUAC (ours)", "cauac"),
+                 ("- Mahalanobis (entropy only)", "cauac_entropy_only"),
+                 ("- entropy (Mahalanobis only)", "cauac_maha_only"),
+                 ("- success objective (coverage)", "cauac_coverage"),
+                 ("- temperature", "cauac_no_temp"), ("temperature B", "cauac_temp_B"),
+                 ("- outlier exposure", "cauac_no_oe"), ("fast MC", "cauac_fast_mc"),
+                 ("MI + OOD head, coverage (initial design)", "cauac_mi_head"),
+                 ("MI + OOD head, success", "cauac_mi_head_success"),
+                 ("paper rule (entropy + head), coverage", "cauac_paper_rule"),
+                 ("head only", "cauac_head_only"), ("MI only", "cauac_mi_only")]
 SIMUSER_ROWS = [("Never ask", "never_ask"), ("Answer or defer", "answer_or_defer"),
-                ("CAUAC (answer / clarify / defer)", "cauac"),
-                ("CAUAC, Mahalanobis + entropy", "cauac_maha_entropy"),
-                ("CAUAC, success objective", "cauac_success"),
-                ("CAUAC, entropy + success objective", "cauac_entropy_success"),
-                ("CAUAC, Mahalanobis + entropy + success objective", "cauac_maha_entropy_success")]
+                ("CAUAC, initial design (MI + head, coverage)", "cauac_mi_head"),
+                ("CAUAC (ours)", "cauac")]
 AFTER_CLAR_ROWS = [("BERT baseline", "bert_baseline"), ("MC-BERT", "mc_bert"),
                    ("Never ask", "never_ask"), ("Answer or defer", "answer_or_defer"),
-                   ("CAUAC (answer / clarify / defer)", "cauac"),
-                   ("CAUAC + Mahalanobis", "cauac_maha"), ("CAUAC, no temperature", "cauac_no_temp"),
-                   ("CAUAC, entropy only", "cauac_entropy_only"),
-                   ("CAUAC, Mahalanobis + entropy", "cauac_maha_entropy"),
-                   ("CAUAC, success objective", "cauac_success"),
-                   ("CAUAC, entropy + success objective", "cauac_entropy_success"),
-                   ("CAUAC, Mahalanobis + entropy + success objective",
-                    "cauac_maha_entropy_success")]
+                   ("CAUAC, initial design (MI + head, coverage)", "cauac_mi_head"),
+                   ("CAUAC, no temperature", "cauac_no_temp"),
+                   ("CAUAC (ours)", "cauac")]
 THRESH_ROWS = ABLATION_ROWS + [("Answer or defer", "answer_or_defer")]
 TAUS = [("τ_conf", "conf"), ("τ_MI", "mi"), ("τ_entropy", "entropy"), ("τ_head", "head"),
         ("τ_maha", "maha")]
@@ -218,7 +211,7 @@ def build_tables(cfg, runs_root, reports_root) -> list[Path]:
 
     emit("accuracy", ["System", "Accuracy (%)"],
          [[lab, _S(k, "accuracy", pct=True)] for lab, k in
-          [("BERT baseline", "bert_baseline"), ("MC-BERT", "mc_bert"), ("CAUAC", "cauac")]]
+          [("BERT baseline", "bert_baseline"), ("MC-BERT", "mc_bert"), ("CAUAC (ours)", "cauac")]]
          + [["Ensemble", _E("accuracy", pct=True)]])
 
     emit("calibration", ["System", "ECE", "Brier", "NLL"],
@@ -255,12 +248,10 @@ def build_tables(cfg, runs_root, reports_root) -> list[Path]:
     emit("clarification", ["System", "Clarified (%)", "Top-2 recall (%)", "Mean conf."],
          [[lab, _S(k, "clarification", "clarified_rate", pct=True),
            _S(k, "clarification", "top2_recall", pct=True), _S(k, "clarification", "mean_conf")]
-          for lab, k in [("CAUAC", "cauac"), ("CAUAC, no temperature", "cauac_no_temp"),
-                         ("CAUAC (T_B)", "cauac_temp_B"), ("CAUAC + Mahalanobis", "cauac_maha"),
-                         ("CAUAC, success objective", "cauac_success"),
-                         ("CAUAC, entropy + success objective", "cauac_entropy_success"),
-                         ("CAUAC, Mahalanobis + entropy + success objective",
-                          "cauac_maha_entropy_success")]])
+          for lab, k in [("CAUAC (ours)", "cauac"), ("CAUAC, no temperature", "cauac_no_temp"),
+                         ("CAUAC (T_B)", "cauac_temp_B"),
+                         ("CAUAC, coverage objective", "cauac_coverage"),
+                         ("CAUAC, initial design (MI + head, coverage)", "cauac_mi_head")]])
 
     emit("after_clarification",
          ["System", "Top-1 acc. (%)", "Acc. after clarification, all in-scope (%)",
@@ -398,13 +389,14 @@ def build_bootstrap(cfg, runs_root, reports_root, seed=42) -> Path:
                          f"ECE, chosen on the validation set ({best}: {eces[best]:.4f}).")
         su_in = lambda s: (g(s, "decisions"), g(s, "probs"), g(s, "labels"))  # noqa: E731
         desc = {"never_ask": "never_ask (always answer)",
-                "answer_or_defer": "answer_or_defer (no clarification)"}
+                "answer_or_defer": "answer_or_defer (no clarification)",
+                "cauac_mi_head": "cauac_mi_head (initial design: MI + OOD head, coverage)"}
         present = [o for o in desc if has(o)]
         for other in present:
             compare("Simulated-user success", "cauac", other, _succ, su_in("cauac"),
                     su_in(other), True)
         if present:
-            notes.append("Simulated-user comparators (fixed by the spec): "
+            notes.append("Simulated-user comparators: "
                          + ", ".join(desc[o] for o in present) + ".")
 
     md = [f"Paired bootstrap, {n} resamples, seed {seed} test set. diff = CAUAC minus comparator; "
@@ -469,7 +461,7 @@ def build_figures(cfg, runs_root, reports_root, seed=42) -> list[Path]:
     has = lambda s: f"{s}__probs" in arr  # noqa: E731
     written = []
     bins = int(cfg.get("ece_bins", 15))
-    names = {"bert_baseline": "BERT baseline", "mc_bert": "MC-BERT", "cauac": "CAUAC"}
+    names = {"bert_baseline": "BERT baseline", "mc_bert": "MC-BERT", "cauac": "CAUAC (ours)"}
 
     # reliability: baseline vs CAUAC
     sel = [k for k in ("bert_baseline", "cauac") if has(k)]

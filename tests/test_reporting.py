@@ -70,15 +70,15 @@ def test_all_tables_written_with_extras(tmp_path):
     ood = list(csv.reader(open(t / "fake_clinc_ood.csv")))
     assert "id_oos AUROC" in ood[0] and "ood_oos FPR@95" in ood[0]
     labels = [r[0] for r in ood]
-    assert "MSP (baseline)" in labels and "Ensemble (MSP)" in labels and "CAUAC" in labels
-    assert "CAUAC, Mahalanobis + entropy" in labels
+    assert "MSP (baseline)" in labels and "Ensemble (MSP)" in labels and "CAUAC (ours)" in labels
+    assert "CAUAC, MI + OOD head (initial design)" in labels
     abl = {r[0]: r for r in csv.reader(open(t / "fake_clinc_ablation.csv"))}
     assert abl["Variant"][-2:] == ["Val. success (%)", "Success (%)"]
-    for lab in ["entropy only", "Mahalanobis + entropy", "success objective",
-                "entropy + success objective", "Mahalanobis + entropy + success objective"]:
+    for lab in ["CAUAC (ours)", "- Mahalanobis (entropy only)", "- entropy (Mahalanobis only)",
+                "- success objective (coverage)", "MI + OOD head, coverage (initial design)"]:
         assert lab in abl and abl[lab][-1] != "—" and abl[lab][-2] != "—", lab
     sim = [r[0] for r in csv.reader(open(t / "fake_clinc_simulated_user.csv"))]
-    assert "CAUAC, success objective" in sim
+    assert sim[-1] == "CAUAC (ours)"
     ens = next(r for r in ood if r[0] == "Ensemble (MSP)")
     assert "—" not in ens and "±" not in ens[1]
     calib = list(csv.reader(open(t / "fake_clinc_calibration.csv")))
@@ -155,7 +155,7 @@ def _fake_results(d, seeds_feasible, with_no_oe=(42,), t_bound=False):
         res = {k: sys_entry(None, None, None) for k in ("bert_baseline", "mc_bert", "never_ask")}
         res["cauac"] = sys_entry({"mi": 0.1 + 0.1 * i, "head": 0.5, "conf": 0.6}, feas, 1.2)
         res["answer_or_defer"] = sys_entry({"mi": 0.1, "head": 0.5, "conf": 0.0}, True, 1.2)
-        res["cauac_maha"] = sys_entry({"mi": 0.1, "head": 0.5, "maha": 30.0, "conf": 0.6}, True, 1.2)
+        res["cauac_maha_only"] = sys_entry({"maha": 30.0, "conf": 0.6}, True, 1.2)
         if s in with_no_oe:
             res["cauac_no_oe"] = sys_entry({"mi": 0.2, "head": 0.4, "conf": 0.5}, True, 1.4)
         else:
@@ -176,26 +176,28 @@ def test_thresholds_table_and_flags(tmp_path):
     for c in ("τ_conf", "τ_MI", "τ_head", "τ_maha", "T", "Feasible (seeds)"):
         assert c in h, c
     by = {r[0]: dict(zip(h, r)) for r in rows[1:]}
-    assert by["CAUAC"]["τ_MI"] == "0.150 ± 0.071"
-    assert by["CAUAC"]["τ_conf"] == "0.600 ± 0.000"
-    assert by["CAUAC"]["Feasible (seeds)"] == "1/2"
-    assert by["+ Mahalanobis"]["τ_maha"] == "30.000 ± 0.000" and by["+ Mahalanobis"]["τ_entropy"] == "—"
+    assert by["CAUAC (ours)"]["τ_MI"] == "0.150 ± 0.071"
+    assert by["CAUAC (ours)"]["τ_conf"] == "0.600 ± 0.000"
+    assert by["CAUAC (ours)"]["Feasible (seeds)"] == "1/2"
+    maha = by["- entropy (Mahalanobis only)"]
+    assert maha["τ_maha"] == "30.000 ± 0.000" and maha["τ_entropy"] == "—"
     assert by["Answer or defer"]["Feasible (seeds)"] == "2/2"
-    assert by["no OE"]["Feasible (seeds)"] == "1/1" and by["no OE"]["T"] == "1.400 (n=1)"
+    no_oe_t = by["- outlier exposure"]
+    assert no_oe_t["Feasible (seeds)"] == "1/1" and no_oe_t["T"] == "1.400 (n=1)"
     assert by["T_A"]["T"] == "1.300 ± 0.141" and by["T_B"]["T"] == "1.100 ± 0.000"
     md = (t / "fake_thresholds.md").read_text()
     assert "T_A" in md and "bound" in md  # at-bound note
     # infeasible flags + footnote in ablation and simulated-user tables
     for name in ("ablation", "simulated_user"):
         md = (t / f"fake_{name}.md").read_text()
-        assert ("| CAUAC † |" if name == "ablation" else "| CAUAC (answer / clarify / defer) † |") in md
+        assert "| CAUAC (ours) † |" in md
         assert "| Answer or defer |" in md or name == "ablation"
         assert "† threshold search infeasible" in md and "1/2" in md, name
     abl = list(csv.reader(open(t / "fake_ablation.csv")))
     assert "AURC" in abl[0]
     cauac = next(r for r in abl if r[0].startswith("CAUAC"))
     assert cauac[abl[0].index("AURC")] == "0.055 ± 0.007"
-    no_oe = next(r for r in abl if r[0] == "no OE")
+    no_oe = next(r for r in abl if r[0] == "- outlier exposure")
     assert no_oe[abl[0].index("ECE")] == "0.030 (n=1)"  # partial seeds are marked
     assert "over 2 seeds (42, 43)" in (t / "fake_accuracy.md").read_text()
 
@@ -280,6 +282,6 @@ def test_after_clarification_table(tmp_path):
     rows = list(csv.reader(open(tmp_path / "reports" / "tables" / "fake_after_clarification.csv")))
     assert rows[0] == ["System", "Top-1 acc. (%)", "Acc. after clarification, all in-scope (%)",
                        "Acc. after clarification, handled (%)", "Handled (%)"]
-    cauac = next(r for r in rows if r[0].startswith("CAUAC"))
+    cauac = next(r for r in rows if r[0] == "CAUAC (ours)")
     assert cauac[1:] == ["87.30", "81.47", "96.14", "84.73"]
     assert next(r for r in rows if r[0] == "BERT baseline")[1:] == ["—"] * 4
