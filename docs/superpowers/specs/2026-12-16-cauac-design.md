@@ -95,20 +95,37 @@ All per-pass logits, OOD logits and h for val/test are **cached to disk** per ru
 
 ## 9. Decision rule
 
+**Revised 2026-12-17 (author decision, after the 5-seed bert-base results).** The initial rule below
+(MI + OOD head, coverage objective) detected OOS worse than every simple baseline (CLINC150 AUROC 0.958 vs
+Mahalanobis 0.978; BANKING77-OOS 0.850 vs energy 0.940) and almost never clarified on CLINC150 (0.06%).
+Entropy + Mahalanobis deferral with a success-maximizing threshold search ranked first on validation
+success on both OOS datasets and became the main CAUAC.
+
 Main CAUAC:
-1. If `MI > τ_MI` **or** `OOD-head prob > τ_HEAD` → **defer** ("I'm not sure I understand. Could you rephrase?").
+1. If `H > τ_H` (total predictive entropy of the MC mean) **or** `maha > τ_MAHA` (min squared
+   Mahalanobis distance of the [CLS] feature to the class means, shared covariance fit on the CAUAC
+   model's in-scope training features) → **defer** ("I'm not sure I understand. Could you rephrase?").
 2. Else if `max p̄ < τ_CONF` → **clarify** with top-2 intents ("Did you mean '<A>' or '<B>'?").
 3. Else → **answer** argmax.
 
-Variants (all evaluated from cached outputs):
-- *Paper rule*: total entropy H instead of MI in step 1.
-- *Head only*, *MI only* in step 1.
-- *+ Mahalanobis*: add `maha > τ_MAHA` to step 1.
-- *No OE*: separate trained model without the OE term.
-- *No temperature* (T = 1); *temperature option B*.
-- *Fast MC*: encoder run once, MC dropout only on [CLS]-dropout + heads (20 passes) — for latency.
+Threshold search: grid over validation quantiles of each score (≈ 50 values per threshold), vectorized.
+Objective: maximize simulated-user success on validation (§10) subject to answered accuracy ≥ 97% and
+OOS recall (fraction of OOS val deferred) ≥ 90%; ties broken by coverage, then answered accuracy. If no
+grid point satisfies both constraints, report the point with the smallest violation and flag it. Without
+OOS data (SST-2) there is no deferral and the objective falls back to coverage (otherwise it would ask on
+almost every input, since both classes fit in one top-2 question). CLINC val has only 100 OOS examples →
+threshold variance is reported across seeds.
 
-Threshold search: grid over validation quantiles of each score (≈ 50 values per threshold), vectorized. Objective: maximize coverage (fraction of IND val answered directly) subject to answered accuracy ≥ 97% and OOS recall (fraction of OOS val deferred) ≥ 90%. If no grid point satisfies both, report the point with the smallest constraint violation and flag it. Targets live in config. Note: CLINC val has only 100 OOS examples → threshold variance is reported across seeds.
+The OOD head and OE stay in training (unchanged); the head is no longer a deferral signal.
+
+Ablations (all evaluated from cached outputs; names as in `cauac/evaluate.py`):
+- `cauac_entropy_only` (− Mahalanobis), `cauac_maha_only` (− entropy), `cauac_coverage` (coverage objective).
+- `cauac_mi_head`: the initial design (MI or OOD head, coverage objective); `cauac_mi_head_success`.
+- `cauac_paper_rule`: entropy or OOD head, coverage objective (the paper's original rule plus the head).
+- `cauac_head_only`, `cauac_mi_only` (success objective).
+- *No OE* (separate trained model), *no temperature* (T = 1), *temperature option B*, *fast MC* — each with
+  the main rule.
+- *Answer-or-defer*: main rule with clarification disabled.
 
 Question text: templates filled with human-readable intent names (underscores → spaces).
 
@@ -157,12 +174,12 @@ Stack: PyTorch, Hugging Face `transformers` + `datasets`, NumPy, scikit-learn (A
 
 ## 12. Implied changes to the paper text (not code, for the authors)
 
-- Decision rule section: MI + OOD head for deferral; total-entropy rule as ablation.
+- Decision rule section: entropy + Mahalanobis deferral, success-maximizing thresholds; the initial MI + OOD-head rule as an ablation.
 - Training section: CLINC150 "plus", weighted BCE, Outlier Exposure.
 - Fix CLINC150 split sizes; state SST-2 test = GLUE validation.
 - Replace "follow-up question generation" head description with template-based generation.
 - Add BANKING77-OOS, baselines, simulated-user evaluation, risk–coverage, latency, CIs.
-- Ablation table: gains attributed to OOD head / MI / OE, not to "follow-up question".
+- Ablation table: gains attributed to Mahalanobis / entropy / success objective / temperature / OE, not to "follow-up question".
 - Future Work: conformal clarification sets vs CICC, RoBERTa/DeBERTa, LLM questions, LLM hard negatives, LLM baseline.
 - Remove journal-template leftovers.
 

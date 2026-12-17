@@ -1,7 +1,10 @@
 # CAUAC
 
 Confidence-aware user-assisted classification (answer / clarify / defer) with MC Dropout,
-temperature scaling, an OOD head and Outlier Exposure. Datasets: CLINC150-plus, BANKING77-OOS, SST-2.
+temperature scaling and Outlier Exposure. CAUAC defers when predictive entropy or Mahalanobis distance
+is high, clarifies with the top-2 intents when confidence is low, and answers otherwise; thresholds are
+chosen on validation to maximize simulated-user success under an answered-accuracy floor (97%) and an
+OOS-recall floor (90%). Datasets: CLINC150-plus, BANKING77-OOS, SST-2.
 
 ## Setup (Mac, CPU)
 
@@ -31,7 +34,7 @@ bash scripts/run_all.sh configs/sst2.yaml --debug
 
 In debug mode only the first 2 seeds run (so the ensemble step has at least 2 members). SST-2 has no OOS
 examples, so its OOS columns show as `—`, CAUAC never defers there (it only answers or clarifies), the
-deferral-only variants (answer-or-defer, head only, MI only, paper rule, Mahalanobis) are recorded as
+deferral-only variants (answer-or-defer and the deferral-signal ablations) are recorded as
 skipped, and the `cauac_no_oe` model is not trained (it would be identical to `cauac`).
 
 `run_all.sh` takes exactly one config path and an optional `--debug`; anything else exits with a usage
