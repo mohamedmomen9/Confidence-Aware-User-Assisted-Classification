@@ -2,6 +2,7 @@ import json
 import time
 
 import numpy as np
+import pytest
 
 from cauac.decision import _candidates, ANSWER, CLARIFY, DEFER, decide, render, search_thresholds
 
@@ -149,3 +150,33 @@ def test_infeasible_minimal_violation_bruteforce():
     )
     got = viol(r["thresholds"])
     assert got[0] == best[0] and got[1] == best[1]
+
+
+def _success(conf, scores, thr, preds, labels, top2ok):
+    d = decide(conf, scores, thr)
+    ind = labels >= 0
+    ok = ((d == ANSWER) & ind & (preds == labels)) | ((d == CLARIFY) & ind & top2ok) | ((d == DEFER) & ~ind)
+    return ok.mean()
+
+
+def test_search_success_objective():
+    rng = np.random.default_rng(3)
+    conf, scores, preds, labels = _separable()
+    # make a third of in-scope wrong at low confidence, but with the truth in the top 2
+    wrong = (labels >= 0) & (rng.random(len(labels)) < 0.3)
+    preds = preds.copy(); preds[wrong] = (labels[wrong] + 1) % 5
+    conf = conf.copy(); conf[wrong] = rng.uniform(0.6, 0.75, wrong.sum())
+    top2ok = labels >= 0
+    cov = search_thresholds(conf, scores, preds, labels, 0.9, 0.9, n_quantiles=20,
+                            top2_correct=top2ok)
+    suc = search_thresholds(conf, scores, preds, labels, 0.9, 0.9, n_quantiles=20,
+                            objective="success", top2_correct=top2ok)
+    assert cov["objective"] == "coverage" and suc["objective"] == "success"
+    assert suc["feasible"] and suc["answered_acc"] >= 0.9 and suc["oos_recall"] >= 0.9
+    s_cov = _success(conf, scores, cov["thresholds"], preds, labels, top2ok)
+    s_suc = _success(conf, scores, suc["thresholds"], preds, labels, top2ok)
+    assert suc["val_success"] == pytest.approx(s_suc)
+    assert cov["val_success"] == pytest.approx(s_cov)
+    assert s_suc >= s_cov
+    with pytest.raises(ValueError):
+        search_thresholds(conf, scores, preds, labels, 0.9, 0.9, objective="success")

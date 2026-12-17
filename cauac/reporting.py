@@ -137,18 +137,30 @@ CALIB_ROWS = [("BERT baseline", "bert_baseline"), ("MC-BERT", "mc_bert"),
               ("CAUAC (T_B)", "cauac_temp_B")]
 OOD_CAUAC = [("CAUAC", "cauac"), ("CAUAC, paper rule", "cauac_paper_rule"),
              ("CAUAC, head only", "cauac_head_only"), ("CAUAC, MI only", "cauac_mi_only"),
-             ("CAUAC + Mahalanobis", "cauac_maha"), ("CAUAC, no OE", "cauac_no_oe")]
+             ("CAUAC + Mahalanobis", "cauac_maha"), ("CAUAC, no OE", "cauac_no_oe"),
+             ("CAUAC, entropy only", "cauac_entropy_only"),
+             ("CAUAC, Mahalanobis + entropy", "cauac_maha_entropy")]
 ABLATION_ROWS = [("CAUAC", "cauac"), ("paper rule (entropy)", "cauac_paper_rule"),
                  ("head only", "cauac_head_only"), ("MI only", "cauac_mi_only"),
                  ("+ Mahalanobis", "cauac_maha"), ("no OE", "cauac_no_oe"),
                  ("no temperature", "cauac_no_temp"), ("temperature B", "cauac_temp_B"),
-                 ("fast MC", "cauac_fast_mc")]
+                 ("fast MC", "cauac_fast_mc"), ("entropy only", "cauac_entropy_only"),
+                 ("Mahalanobis + entropy", "cauac_maha_entropy"),
+                 ("success objective", "cauac_success"),
+                 ("entropy + success objective", "cauac_entropy_success")]
 SIMUSER_ROWS = [("Never ask", "never_ask"), ("Answer or defer", "answer_or_defer"),
-                ("CAUAC (answer / clarify / defer)", "cauac")]
+                ("CAUAC (answer / clarify / defer)", "cauac"),
+                ("CAUAC, Mahalanobis + entropy", "cauac_maha_entropy"),
+                ("CAUAC, success objective", "cauac_success"),
+                ("CAUAC, entropy + success objective", "cauac_entropy_success")]
 AFTER_CLAR_ROWS = [("BERT baseline", "bert_baseline"), ("MC-BERT", "mc_bert"),
                    ("Never ask", "never_ask"), ("Answer or defer", "answer_or_defer"),
                    ("CAUAC (answer / clarify / defer)", "cauac"),
-                   ("CAUAC + Mahalanobis", "cauac_maha"), ("CAUAC, no temperature", "cauac_no_temp")]
+                   ("CAUAC + Mahalanobis", "cauac_maha"), ("CAUAC, no temperature", "cauac_no_temp"),
+                   ("CAUAC, entropy only", "cauac_entropy_only"),
+                   ("CAUAC, Mahalanobis + entropy", "cauac_maha_entropy"),
+                   ("CAUAC, success objective", "cauac_success"),
+                   ("CAUAC, entropy + success objective", "cauac_entropy_success")]
 THRESH_ROWS = ABLATION_ROWS + [("Answer or defer", "answer_or_defer")]
 TAUS = [("τ_conf", "conf"), ("τ_MI", "mi"), ("τ_entropy", "entropy"), ("τ_head", "head"),
         ("τ_maha", "maha")]
@@ -239,7 +251,9 @@ def build_tables(cfg, runs_root, reports_root) -> list[Path]:
          [[lab, _S(k, "clarification", "clarified_rate", pct=True),
            _S(k, "clarification", "top2_recall", pct=True), _S(k, "clarification", "mean_conf")]
           for lab, k in [("CAUAC", "cauac"), ("CAUAC, no temperature", "cauac_no_temp"),
-                         ("CAUAC (T_B)", "cauac_temp_B"), ("CAUAC + Mahalanobis", "cauac_maha")]])
+                         ("CAUAC (T_B)", "cauac_temp_B"), ("CAUAC + Mahalanobis", "cauac_maha"),
+                         ("CAUAC, success objective", "cauac_success"),
+                         ("CAUAC, entropy + success objective", "cauac_entropy_success")]])
 
     emit("after_clarification",
          ["System", "Top-1 acc. (%)", "Acc. after clarification, all in-scope (%)",

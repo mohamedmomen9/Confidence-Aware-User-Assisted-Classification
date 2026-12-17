@@ -15,7 +15,8 @@ SEED = 42
 
 SYSTEMS = ["bert_baseline", "mc_bert", "cauac", "cauac_paper_rule", "cauac_head_only",
            "cauac_mi_only", "cauac_maha", "cauac_no_oe", "cauac_no_temp", "cauac_temp_B",
-           "cauac_fast_mc", "answer_or_defer", "never_ask"]
+           "cauac_fast_mc", "answer_or_defer", "never_ask", "cauac_entropy_only",
+           "cauac_maha_entropy", "cauac_success", "cauac_entropy_success"]
 
 
 def make_cfg(dataset="fake_clinc", oos=True, seeds=(SEED,)):
@@ -87,6 +88,13 @@ def test_evaluate_run_all_systems_present(tmp_path):
     assert res["cauac"]["auroc"] > 0.8
     assert set(res["cauac"]["thresholds"]) == {"mi", "head", "conf"}
     assert set(res["cauac_maha"]["thresholds"]) == {"mi", "head", "maha", "conf"}
+    assert set(res["cauac_entropy_only"]["thresholds"]) == {"entropy", "conf"}
+    assert set(res["cauac_maha_entropy"]["thresholds"]) == {"entropy", "maha", "conf"}
+    assert set(res["cauac_success"]["thresholds"]) == {"mi", "head", "conf"}
+    assert res["cauac_success"]["search"]["objective"] == "success"
+    assert res["cauac"]["search"]["objective"] == "coverage"
+    # same constraints, success objective: val success can only go up
+    assert res["cauac_success"]["search"]["val_success"] >= res["cauac"]["search"]["val_success"] - 1e-12
     assert "feasible" not in res["cauac"] and isinstance(res["cauac"]["search"]["feasible"], bool)
     assert res["meta"]["has_oos"] is True
     assert res["answer_or_defer"]["thresholds"]["conf"] == 0.0
@@ -132,7 +140,8 @@ def test_no_test_leakage(tmp_path):
 
 
 NO_DEFER_SKIPPED = ["answer_or_defer", "cauac_head_only", "cauac_mi_only", "cauac_paper_rule",
-                    "cauac_maha"]
+                    "cauac_maha", "cauac_entropy_only", "cauac_maha_entropy",
+                    "cauac_success", "cauac_entropy_success"]
 
 
 def test_sst2_like_no_oos(tmp_path):

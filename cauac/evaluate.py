@@ -32,6 +32,14 @@ CAUAC_RULES = {
     "cauac_head_only": ("head",),
     "cauac_mi_only": ("mi",),
     "cauac_maha": ("mi", "head", "maha"),
+    "cauac_entropy_only": ("entropy",),
+    "cauac_maha_entropy": ("entropy", "maha"),
+}
+# Same deferral signals as in CAUAC_RULES, but thresholds chosen to maximize simulated-user
+# success on validation (same accuracy / OOS-recall constraints) instead of coverage.
+SUCCESS_RULES = {
+    "cauac_success": ("mi", "head"),
+    "cauac_entropy_success": ("entropy",),
 }
 
 
@@ -158,7 +166,7 @@ def _metrics(cfg, probs, labels, decisions, oos_score, source, extras):
 
 
 def _system(cfg, run, T, probs_v, sig_v, probs_t, sig_t, *, search=True, search_conf=True,
-            oos_score=None, no_defer=False):
+            oos_score=None, no_defer=False, objective="coverage"):
     """One system entry + its test arrays. search=False -> all ANSWER, oos_score required.
 
     no_defer=True (dataset without OOS data): the search runs with no deferral signal at
@@ -171,9 +179,11 @@ def _system(cfg, run, T, probs_v, sig_v, probs_t, sig_t, *, search=True, search_
         if not sig_v and not no_defer:
             return {"skipped": "no usable deferral signal (all NaN)"}, None
         sig_t = {k: sig_t[k] for k in sig_v}
+        top2_v = (np.argsort(-probs_v, axis=1)[:, :2] == yv[:, None]).any(1)
         res = search_thresholds(probs_v.max(1), sig_v, probs_v.argmax(1), yv,
                                 cfg["target_answered_acc"], cfg.get("target_oos_recall"),
-                                n_quantiles=cfg.get("grid_quantiles", 50), search_conf=search_conf)
+                                n_quantiles=cfg.get("grid_quantiles", 50), search_conf=search_conf,
+                                objective=objective, top2_correct=top2_v)
         decisions = decide(probs_t.max(1), sig_t, res["thresholds"])
         oos_score = percentile_score(sig_v, sig_t) if sig_v else 1.0 - msp(probs_t)
     else:
@@ -263,17 +273,21 @@ def temperature_at_bound(cfg, T, rel=0.01) -> bool:
     return bool(abs(T - lo) <= rel * lo or abs(T - hi) <= rel * hi)
 
 
-def _rule_system(cfg, run, T, names, maha=None, search_conf=True, no_defer=False):
+def _rule_system(cfg, run, T, names, maha=None, search_conf=True, no_defer=False,
+                 objective="coverage"):
     if no_defer:
         names, maha = (), None
     pv, sv = _mc_view(run["val"], T, names, maha)
     pt, st = _mc_view(run["test"], T, names, maha)
-    return _system(cfg, run, T, pv, sv, pt, st, search_conf=search_conf, no_defer=no_defer)
+    return _system(cfg, run, T, pv, sv, pt, st, search_conf=search_conf, no_defer=no_defer,
+                   objective=objective)
 
 
 # Systems that only differ from CAUAC in how they defer: meaningless without OOS data.
 DEFER_ONLY = ("cauac_paper_rule", "cauac_head_only", "cauac_mi_only", "cauac_maha",
-              "answer_or_defer")
+              "cauac_entropy_only", "cauac_maha_entropy", "answer_or_defer",
+              # without OOS data the success objective just clarifies everything
+              *SUCCESS_RULES)
 NO_OOS = {"skipped": "no OOS data"}
 
 
@@ -298,6 +312,9 @@ def _cauac_systems(cfg, run, temps, no_defer=False):
                 out[name] = ({"skipped": "features_train.npz missing"}, None)
                 continue
         out[name] = _rule_system(cfg, run, T_A, names, maha, no_defer=no_defer)
+    for name, names in SUCCESS_RULES.items():
+        out[name] = (dict(NO_OOS), None) if no_defer else \
+            _rule_system(cfg, run, T_A, names, objective="success")
     main = CAUAC_RULES["cauac"]
     out["cauac_no_temp"] = _rule_system(cfg, run, 1.0, main, no_defer=no_defer)
     out["cauac_temp_B"] = _rule_system(cfg, run, T_B, main, no_defer=no_defer)
@@ -310,7 +327,7 @@ def _cauac_systems(cfg, run, temps, no_defer=False):
     return out
 
 
-SYSTEMS = ["bert_baseline", "mc_bert", *CAUAC_RULES, "cauac_no_oe", "cauac_no_temp",
+SYSTEMS = ["bert_baseline", "mc_bert", *CAUAC_RULES, *SUCCESS_RULES, "cauac_no_oe", "cauac_no_temp",
            "cauac_temp_B", "cauac_fast_mc", "answer_or_defer", "never_ask"]
 
 
@@ -337,7 +354,7 @@ def evaluate_run(cfg, dataset, seed, root="runs") -> dict:
         ood, ood_arrays = _ood_baselines(cfg, base)
 
     if cauac is None:
-        for s in [*CAUAC_RULES, "cauac_no_temp", "cauac_temp_B", "answer_or_defer", "never_ask"]:
+        for s in [*CAUAC_RULES, *SUCCESS_RULES, "cauac_no_temp", "cauac_temp_B", "answer_or_defer", "never_ask"]:
             systems[s] = (dict(NO_OOS), None) if no_defer and s in DEFER_ONLY else missing("cauac")
     else:
         systems.update(_cauac_systems(cfg, cauac, temps, no_defer))
